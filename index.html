@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b6e4f">
+<title>Petty Cash Book</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<style>
+:root{--bg:#f6f7f5;--card:#fff;--ink:#16201b;--mute:#66736c;--line:#dfe4e0;--acc:#0b6e4f;--acc2:#e7f3ee;--red:#b3261e;--amber:#9a6200}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Segoe UI","Iskoola Pota","Noto Sans Sinhala",sans-serif}
+header{background:var(--acc);color:#fff;padding:12px max(4vw,14px);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header h1{font-size:20px;margin:0;flex:1}
+#syncChip{font:inherit;font-size:14px;border:1px solid #ffffff80;background:#ffffff1a;color:#fff;border-radius:99px;padding:6px 12px;cursor:pointer}
+nav{display:flex;gap:4px;overflow-x:auto;padding:8px max(4vw,14px);background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+nav button{border:0;background:none;padding:10px 14px;border-radius:8px;font:inherit;cursor:pointer;color:var(--mute);white-space:nowrap}
+nav button.on{background:var(--acc2);color:var(--acc);font-weight:600}
+main{max-width:1100px;margin:0 auto;padding:18px max(4vw,14px) 60px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+h2{font-size:18px;margin:0 0 12px}h3{font-size:16px;margin:18px 0 8px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:16px}
+.kpi{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.kpi small{color:var(--mute);display:block}.kpi b{font-size:24px;white-space:nowrap}
+.kpi.main{background:var(--acc);color:#fff;border-color:var(--acc)}.kpi.main small{color:#cfe9df}
+.workers{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+.wk{border:1px solid var(--line);border-radius:12px;padding:12px;background:#fbfcfb}
+.wk b{display:block;font-size:17px}.wk .amt{font-size:15px;margin:2px 0 10px}
+.wk .actions{margin-top:0}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--mute);font-weight:600}
+td.n,th.n{text-align:right;white-space:nowrap}
+tfoot td{font-weight:700;border-top:2px solid var(--ink)}
+.scroll{overflow-x:auto}
+label{display:block;font-size:14px;color:var(--mute);margin-bottom:4px}
+label.chk{display:flex;gap:10px;align-items:center;color:var(--ink);font-size:15px;margin:8px 0 14px;cursor:pointer}
+label.chk input{width:22px;height:22px}
+input,select,textarea{font:inherit;font-size:16px;padding:10px;border:1px solid #c9d1cc;border-radius:8px;width:100%;background:#fff;color:var(--ink)}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:12px}
+.btn{font:inherit;border:1px solid var(--acc);background:var(--acc);color:#fff;padding:10px 16px;border-radius:8px;cursor:pointer;min-height:44px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+.btn.ghost{background:#fff;color:var(--acc)}.btn.sm{padding:4px 10px;min-height:34px;font-size:14px}
+.btn.danger{background:#fff;color:var(--red);border-color:var(--red)}
+.btn:disabled{opacity:.5;cursor:default}
+.seg{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px}
+.seg button{flex:1 1 150px;font:inherit;padding:12px;border:1px solid var(--line);background:#fff;border-radius:10px;cursor:pointer}
+.seg button.on{border-color:var(--acc);background:var(--acc2);color:var(--acc);font-weight:600}
+.bills td{padding:4px}.bills input,.bills select{padding:8px}
+.note{padding:10px 12px;border-radius:8px;background:var(--acc2);margin:10px 0}
+.warn{background:#fff4dc;color:var(--amber)}.bad{color:var(--red)}.ok{color:var(--acc)}
+.tag{font-size:12px;padding:2px 8px;border-radius:99px;background:#eef1ef;white-space:nowrap}
+.tag.pend{background:#fff0cc;color:var(--amber)}
+.mute{color:var(--mute)}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.photos{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}
+.photos figure{margin:0;width:110px;text-align:center}
+.photos img,.photos .ondrive{width:110px;height:110px;object-fit:cover;border-radius:8px;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;background:#eef1ef;color:var(--acc);font-size:13px;cursor:pointer;text-decoration:none}
+.photos figure .btn{margin-top:4px;width:100%}
+.plink{font-size:13px;margin-right:6px;white-space:nowrap}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 18px;border-radius:8px;opacity:0;transition:.3s;pointer-events:none;z-index:30;max-width:90vw}
+#toast.show{opacity:1}
+#viewer{position:fixed;inset:0;background:#000d;display:none;align-items:center;justify-content:center;z-index:20;cursor:zoom-out}
+#viewer img{max-width:96vw;max-height:92vh}
+.steps li{margin-bottom:6px}
+.rep h2{font-size:20px}.rep .meta{color:var(--mute);margin-bottom:12px}
+@media print{header,nav,.noprint,#toast{display:none!important}body{background:#fff}main{padding:0;max-width:none}.card{border:0;padding:0}.rep table{font-size:12px}}
+</style>
+</head>
+<body>
+<header><h1>Petty Cash Book</h1><span id="hdrCash"></span><button id="syncChip" type="button"></button></header>
+<nav id="nav"></nav>
+<main id="app"></main>
+<div id="viewer"><img alt="Bill photo"></div>
+<div id="toast"></div>
+<script>
+{
+// ===== Settings: paste your Google OAuth Client ID here (or enter it in the app under Settings) =====
+const GOOGLE_CLIENT_ID='10987193268-b0idbr47otf6p85sumivsukfsqi8mrer.apps.googleusercontent.com';
+
+const KEY='pettycash.v1',DKEY='pettycash.drive';
+const TABS=[['home','Dashboard'],['rec','Record'],['tx','Transactions'],['rep','Reports'],['set','Settings']];
+const TYPES={fund:'Received from boss',advance:'Given to worker',settle:'Worker bills',direct:'My own expense'};
+const API='https://www.googleapis.com/drive/v3',UP='https://www.googleapis.com/upload/drive/v3';
+const SCOPE='https://www.googleapis.com/auth/drive.file',FOLDER='application/vnd.google-apps.folder';
+const DATA='petty-cash-data.json',XLS='Petty Cash Accounts.xlsx',XMIME='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const today=()=>new Date().toLocaleDateString('en-CA');
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num=v=>Math.round((parseFloat(v)||0)*100)/100;
+const rs=v=>'Rs '+num(v).toLocaleString('en-LK',{minimumFractionDigits:2,maximumFractionDigits:2});
+const $=id=>document.getElementById(id);
+const clone=o=>JSON.parse(JSON.stringify(o));
+function seed(){return{owner:'',boss:'',workers:[],cats:['Transport','Food & refreshments','Stationery & printing','Repairs & maintenance','Utilities & bills','Supplies & goods','Services','Other'],tx:[],deleted:[]}}
+let db;try{db=JSON.parse(localStorage.getItem(KEY))||seed()}catch(e){db=seed()}
+db.deleted=db.deleted||[];
+let drv;try{drv=JSON.parse(localStorage.getItem(DKEY))||{}}catch(e){drv={}}drv.ids=drv.ids||{};
+const CID=()=>GOOGLE_CLIENT_ID||drv.cid||'';
+let tab='home',mode='fund',editing=null,draft=null,confirmDel=null;
+function persist(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){toast('Could not save on this device! Sync to Drive now.')}}
+function saveDrv(){try{localStorage.setItem(DKEY,JSON.stringify(drv))}catch(e){}}
+let autoT;
+function save(msg){persist();if(msg)toast(msg);render();if(drv.on&&CID()){clearTimeout(autoT);autoT=setTimeout(()=>syncDrive(false),1200)}}
+function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('show'),3000)}
+const wname=id=>(db.workers.find(w=>w.id===id)||{}).name||'(removed)';
+const hasBills=t=>!!(t.bills&&t.bills.length);
+const billSum=t=>hasBills(t)?t.bills.reduce((a,b)=>a+num(b.amount),0):num(t.quickTotal);
+const pending=t=>(t.type==='settle'||t.type==='direct')&&!hasBills(t)&&num(t.quickTotal)>0;
+const sorted=()=>[...db.tx].sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:a.created-b.created);
+const pendingPhotos=()=>db.tx.reduce((a,t)=>a+(t.photos||[]).filter(p=>!p.driveId).length,0);
+
+// ===== Photo store (IndexedDB) – photos wait here until uploaded to Drive =====
+const idb=(()=>{let p;const open=()=>p||(p=new Promise((res,rej)=>{const r=indexedDB.open('pettycash',1);r.onupgradeneeded=()=>r.result.createObjectStore('photos');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}));
+ const run=(m,fn)=>open().then(c=>new Promise((res,rej)=>{const x=c.transaction('photos',m);const rq=fn(x.objectStore('photos'));x.oncomplete=()=>res(rq.result);x.onerror=()=>rej(x.error)}));
+ return{put:(k,v)=>run('readwrite',s=>s.put(v,k)),get:k=>run('readonly',s=>s.get(k)),del:k=>run('readwrite',s=>s.delete(k))}})();
+const urls={};
+async function photoUrl(pid){if(urls[pid])return urls[pid];const b=await idb.get(pid).catch(()=>null);return b?(urls[pid]=URL.createObjectURL(b)):null}
+async function compress(file){
+  const bmp=await createImageBitmap(file);const s=Math.min(1,1600/Math.max(bmp.width,bmp.height));
+  const c=document.createElement('canvas');c.width=Math.round(bmp.width*s);c.height=Math.round(bmp.height*s);
+  c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+  return await new Promise(r=>c.toBlob(r,'image/jpeg',0.78));
+}
+async function addPhotos(files){
+  for(const f of files){const pid=uid();let b;try{b=await compress(f)}catch(e){b=f}await idb.put(pid,b);draft.photos.push({pid})}
+  render();toast(files.length+' photo'+(files.length>1?'s':'')+' attached');
+}
+function fillThumbs(){document.querySelectorAll('img[data-pid]').forEach(async img=>{const u=await photoUrl(img.dataset.pid);if(u)img.src=u;else img.alt='Missing on this device'})}
+function photosHtml(t){return(t.photos||[]).map((p,i)=>p.link?`<a class="plink" href="${esc(p.link)}" target="_blank" rel="noopener">Photo ${i+1}</a>`:`<a class="plink" href="#" data-view="${esc(p.pid)}">Photo ${i+1} (not uploaded)</a>`).join('')}
+
+// ===== Balances =====
+function balances(upto,skipId){
+  let cash=0;const out={};
+  for(const t of db.tx){
+    if(upto&&t.date>upto)continue;if(t.id===skipId)continue;
+    if(t.type==='fund')cash+=num(t.amount);
+    if(t.type==='advance'){cash-=num(t.amount);out[t.worker]=(out[t.worker]||0)+num(t.amount)}
+    if(t.type==='settle'){const r=num(t.returned);cash+=r;out[t.worker]=(out[t.worker]||0)-billSum(t)-r}
+    if(t.type==='direct')cash-=billSum(t);
+  }
+  for(const k in out)out[k]=num(out[k]);
+  const withW=Object.values(out).reduce((a,b)=>a+b,0);
+  return{cash:num(cash),out,withW:num(withW),total:num(cash+withW)};
+}
+function expenses(from,to){
+  return sorted().filter(t=>(t.type==='settle'||t.type==='direct')&&(!from||t.date>=from)&&(!to||t.date<=to)&&billSum(t)).flatMap(t=>{
+    const who=t.type==='direct'?'Self':wname(t.worker);
+    const lines=hasBills(t)?t.bills:[{desc:'Bills – details pending',cat:'Details pending',billNo:'',amount:num(t.quickTotal)}];
+    return lines.map((b,i)=>({...b,date:t.date,who,photos:i?[]:(t.photos||[])}));
+  });
+}
+
+// ===== Views =====
+function render(){
+  $('nav').innerHTML=TABS.map(([k,l])=>`<button data-tab="${k}" class="${k===tab?'on':''}">${l}</button>`).join('');
+  $('hdrCash').textContent='Cash in hand: '+rs(balances().cash);
+  paintSync();
+  ({home:vHome,rec:vRec,tx:vTx,rep:vRep,set:vSet})[tab]();
+  fillThumbs();
+}
+function vHome(){
+  const b=balances(),m=today().slice(0,7);
+  const spent=db.tx.filter(t=>t.date.startsWith(m)&&(t.type==='settle'||t.type==='direct')).reduce((a,t)=>a+billSum(t),0);
+  const ws=db.workers.filter(w=>w.active!==false||b.out[w.id]);
+  const pend=sorted().filter(pending).reverse();
+  $('app').innerHTML=`<div class="kpis">
+   <div class="kpi main"><small>Total balance (cash + with workers)</small><b>${rs(b.total)}</b></div>
+   <div class="kpi"><small>Cash in hand</small><b>${rs(b.cash)}</b></div>
+   <div class="kpi"><small>With workers (not settled)</small><b>${rs(b.withW)}</b></div>
+   <div class="kpi"><small>Spent this month</small><b>${rs(spent)}</b></div></div>
+  <div class="card"><h2>Workers</h2>${ws.length?`<div class="workers">${ws.map(w=>{const v=b.out[w.id]||0;return`<div class="wk"><b>${esc(w.name)}</b><div class="amt ${v<0?'bad':v?'':'mute'}">${v<0?'You owe them '+rs(-v):v?'Holding '+rs(v):'Nothing pending'}</div>
+    <div class="actions"><button class="btn sm" data-settle="${w.id}">Bills returned</button><button class="btn sm ghost" data-give="${w.id}">Give money</button></div></div>`}).join('')}</div>`:'<p class="mute">Add your workers under <b>Settings</b>.</p>'}</div>
+  ${pend.length?`<div class="card"><h2>Bills waiting for details (${pend.length})</h2><table><tbody>${pend.map(t=>`<tr><td style="white-space:nowrap">${t.date}</td><td>${t.type==='direct'?'Self':esc(wname(t.worker))}</td><td class="n">${rs(t.quickTotal)}</td><td>${(t.photos||[]).length} photo(s)</td><td class="n"><button class="btn sm ghost" data-edit="${t.id}">Add details</button></td></tr>`).join('')}</tbody></table></div>`:''}
+  <div class="card"><h2>Recent entries</h2>${db.tx.length?txTable(sorted().reverse().slice(0,8),false):'<p class="mute">Nothing recorded yet. Start with <b>Record → Received from boss</b>.</p>'}</div>`;
+}
+function txTable(list,actions){
+  return `<div class="scroll"><table><thead><tr><th>Date</th><th>Type</th><th>Worker</th><th>Details</th><th class="n">Amount</th>${actions?'<th></th>':''}</tr></thead><tbody>${list.map(t=>{
+    const amt=t.type==='settle'||t.type==='direct'?billSum(t):num(t.amount);
+    let det=hasBills(t)?t.bills.map(x=>esc(x.desc)).join(', '):pending(t)?'<span class="tag pend">Details pending</span>':esc(t.note);
+    if(t.type==='settle')det+=` <span class="mute">· returned ${rs(t.returned)}</span>`;
+    if((t.photos||[]).length)det+='<br>'+photosHtml(t);
+    return `<tr><td style="white-space:nowrap">${t.date}</td><td><span class="tag">${TYPES[t.type]}</span></td><td>${t.worker?esc(wname(t.worker)):'—'}</td><td>${det}</td><td class="n">${rs(amt)}</td>${actions?`<td class="n"><button class="btn sm ghost" data-edit="${t.id}">${pending(t)?'Add details':'Edit'}</button> <button class="btn sm danger" data-del="${t.id}">${confirmDel===t.id?'Confirm delete':'Delete'}</button></td>`:''}</tr>`}).join('')}</tbody></table></div>`;
+}
+function newDraft(type,worker,later){return{type,date:today(),amount:'',note:'',worker:worker||'',returned:'',quickTotal:'',later:!!later,photos:[],bills:type==='settle'||type==='direct'?[{desc:'',cat:'',billNo:'',amount:''}]:null}}
+function vRec(){
+  if(!draft)draft=newDraft(mode);
+  const d=draft,active=db.workers.filter(w=>w.active!==false||w.id===d.worker);
+  const wsel=`<div><label for="f_worker">Worker</label><select id="f_worker"><option value="">Select worker…</option>${active.map(w=>`<option value="${w.id}" ${w.id===d.worker?'selected':''}>${esc(w.name)}</option>`).join('')}</select></div>`;
+  let body=`<div class="row"><div><label for="f_date">Date</label><input type="date" id="f_date" value="${d.date}"></div>`;
+  if(d.type==='fund')body+=`<div><label for="f_amount">Amount received (Rs)</label><input id="f_amount" type="number" step="0.01" inputmode="decimal" value="${esc(d.amount)}"></div></div><div class="row"><div><label for="f_note">Note (optional)</label><input id="f_note" value="${esc(d.note)}" placeholder="e.g. For office expenses this week"></div></div>`;
+  if(d.type==='advance')body+=wsel+`<div><label for="f_amount">Amount given (Rs)</label><input id="f_amount" type="number" step="0.01" inputmode="decimal" value="${esc(d.amount)}"></div></div><div class="row"><div><label for="f_note">What is it for?</label><input id="f_note" value="${esc(d.note)}" placeholder="e.g. Buy cement and paint"></div></div>`;
+  if(d.type==='settle'||d.type==='direct'){
+    body+=(d.type==='settle'?wsel:'')+`</div>`;
+    if(d.type==='settle'&&d.worker){const o=balances(null,editing).out[d.worker]||0;body+=`<div class="note">${esc(wname(d.worker))} currently holds <b>${rs(o)}</b>.</div>`}
+    body+=`<label class="chk"><input type="checkbox" id="f_later" ${d.later?'checked':''}> Enter only the total now. Add the bill details later.</label>`;
+    if(d.later)body+=`<div class="row"><div><label for="f_qt">Total of all bills (Rs)</label><input id="f_qt" type="number" step="0.01" inputmode="decimal" value="${esc(d.quickTotal)}"></div></div>`;
+    else body+=`<h3>Bills</h3><div class="scroll"><table class="bills"><thead><tr><th>What was bought / paid for</th><th>Category</th><th>Bill no.</th><th class="n">Amount</th><th></th></tr></thead><tbody>${d.bills.map((b,i)=>`<tr>
+      <td><input data-b="${i}" data-k="desc" value="${esc(b.desc)}" list="descs" style="min-width:180px"></td>
+      <td><select data-b="${i}" data-k="cat" style="min-width:150px"><option value="">Category…</option>${db.cats.map(c=>`<option ${c===b.cat?'selected':''}>${esc(c)}</option>`).join('')}</select></td>
+      <td><input data-b="${i}" data-k="billNo" value="${esc(b.billNo)}" style="width:90px"></td>
+      <td><input data-b="${i}" data-k="amount" type="number" step="0.01" inputmode="decimal" value="${esc(b.amount)}" style="width:120px;text-align:right"></td>
+      <td>${d.bills.length>1?`<button class="btn sm danger" data-rmbill="${i}" aria-label="Remove bill">✕</button>`:''}</td></tr>`).join('')}</tbody></table></div>
+      <datalist id="descs">${[...new Set(db.tx.flatMap(t=>(t.bills||[]).map(b=>b.desc)))].map(x=>`<option value="${esc(x)}">`).join('')}</datalist>
+      <button class="btn sm ghost" id="addBill" style="margin-top:8px">+ Add another bill</button>`;
+    body+=`<div class="note" id="billTot"></div>`;
+    if(d.type==='settle')body+=`<div class="row"><div><label for="f_returned">Cash the worker gave back (Rs)</label><input id="f_returned" type="number" step="0.01" inputmode="decimal" value="${esc(d.returned)}"></div><div><label for="f_note">Note (optional)</label><input id="f_note" value="${esc(d.note)}"></div></div><div id="settleChk"></div>`;
+    else body+=`<div class="row"><div><label for="f_note">Note (optional)</label><input id="f_note" value="${esc(d.note)}"></div></div>`;
+    body+=`<h3>Bill photos</h3>${d.photos.length?'':`<p class="mute">${d.later?'Attach photos of the bills so you can add the details later.':'Optional: attach photos of the bills.'}</p>`}
+      <div class="photos">${d.photos.map((p,i)=>`<figure>${p.link&&!urls[p.pid]?`<a class="ondrive" href="${esc(p.link)}" target="_blank" rel="noopener">Open on Drive</a>`:`<img data-pid="${esc(p.pid)}" data-view="${esc(p.pid)}" alt="Bill photo ${i+1}">`}<button class="btn sm danger" data-rmph="${i}">Remove</button></figure>`).join('')}</div>
+      <div class="actions"><label class="btn ghost" style="margin:0;color:var(--acc)">Take photo<input type="file" accept="image/*" capture="environment" id="f_cam" hidden></label><label class="btn ghost" style="margin:0;color:var(--acc)">Choose photos<input type="file" accept="image/*" multiple id="f_gal" hidden></label></div>`;
+  }
+  $('app').innerHTML=`${editing?'':`<div class="seg">${Object.entries(TYPES).map(([k,l])=>`<button data-mode="${k}" class="${k===d.type?'on':''}">${l}</button>`).join('')}</div>`}
+   <div class="card"><h2>${editing?(d.origQuick?'Add bill details: ':'Edit: '):''}${TYPES[d.type]}</h2>${body}
+   <div class="actions"><button class="btn" id="saveTx">${editing?'Save changes':'Save entry'}</button>${editing?'<button class="btn ghost" id="cancelEdit">Cancel</button>':''}</div></div>`;
+  liveCalc();
+}
+function liveCalc(){
+  const d=draft;if(!d||!d.bills)return;
+  const tot=d.later?num(d.quickTotal):d.bills.reduce((a,b)=>a+num(b.amount),0);
+  if($('billTot')){let h=`Bills total: <b>${rs(tot)}</b>`;
+    if(d.origQuick&&!d.later)h+=num(d.origQuick)===num(tot)?` <span class="ok">✔ matches the total recorded earlier (${rs(d.origQuick)})</span>`:` <span class="bad">The total recorded earlier was ${rs(d.origQuick)}. Check the bill amounts.</span>`;
+    $('billTot').innerHTML=h;$('billTot').className='note'+(d.origQuick&&!d.later&&num(d.origQuick)!==num(tot)?' warn':'')}
+  if(d.type==='settle'&&$('settleChk')){
+    if(!d.worker){$('settleChk').innerHTML='';return}
+    const o=balances(null,editing).out[d.worker]||0,due=num(o-tot),left=num(o-tot-num(d.returned));
+    let msg=due>=0?`Worker should give back <b>${rs(due)}</b>.`:`Bills are more than the amount held. You owe the worker <b>${rs(-due)}</b> (enter it as a minus amount if you pay them now).`;
+    if(d.returned!=='')msg+=left===0?` <span class="ok">✔ Fully settled.</span>`:left>0?` <span class="bad">${rs(left)} still not accounted for. It stays as an amount the worker holds.</span>`:` <span class="bad">Worker gave back ${rs(-left)} too much. Check the amounts.</span>`;
+    $('settleChk').innerHTML=`<div class="note ${d.returned!==''&&left!==0?'warn':''}">${msg}</div>`;
+  }
+}
+function saveTx(){
+  const d=draft,t=clone(d);delete t.later;delete t.origQuick;
+  if(!d.date)return toast('Enter a date');
+  if((d.type==='advance'||d.type==='settle')&&!d.worker)return toast('Select the worker');
+  if(d.type==='fund'||d.type==='advance'){if(num(d.amount)<=0)return toast('Enter the amount');t.amount=num(d.amount);delete t.bills;delete t.photos}
+  if(d.bills){
+    t.returned=num(d.returned);
+    if(d.later){
+      t.bills=[];t.quickTotal=num(d.quickTotal);
+      if(t.quickTotal<=0&&!(d.type==='settle'&&d.returned!==''))return toast('Enter the total of the bills');
+    }else{
+      t.quickTotal=0;
+      t.bills=d.bills.filter(b=>b.desc||b.amount).map(b=>({desc:b.desc.trim(),cat:b.cat||'Other',billNo:b.billNo.trim(),amount:num(b.amount)}));
+      if(!t.bills.length&&!(d.type==='settle'&&d.returned!==''))return toast('Add at least one bill');
+      if(t.bills.some(b=>!b.desc||b.amount<=0))return toast('Each bill needs a description and an amount');
+    }
+    // keep Drive links for photos that were uploaded while this form was open
+    const cur=editing&&db.tx.find(x=>x.id===editing);
+    t.photos=t.photos.map(p=>p.driveId?p:((cur&&(cur.photos||[]).find(q=>q.pid===p.pid&&q.driveId))||p));
+  }
+  t.upd=Date.now();
+  if(editing){const i=db.tx.findIndex(x=>x.id===editing);t.id=editing;t.created=db.tx[i].created;db.tx[i]=t}
+  else{t.id=uid();t.created=Date.now();db.tx.push(t)}
+  const wasEdit=editing;editing=null;draft=newDraft(d.type);
+  if(wasEdit)tab=d.origQuick?'home':'tx';save('Saved');
+}
+let txFilter={q:'',type:''};
+function vTx(){
+  const q=txFilter.q.toLowerCase();
+  const list=sorted().reverse().filter(t=>(!txFilter.type||(txFilter.type==='pending'?pending(t):t.type===txFilter.type))&&(!q||JSON.stringify([t.note,t.bills,wname(t.worker),t.date]).toLowerCase().includes(q)));
+  $('app').innerHTML=`<div class="card"><h2>All transactions</h2><div class="row"><div><label for="fq">Search</label><input id="fq" value="${esc(txFilter.q)}" placeholder="Worker, item, date…"></div><div><label for="ft">Type</label><select id="ft"><option value="">All types</option>${Object.entries(TYPES).map(([k,l])=>`<option value="${k}" ${k===txFilter.type?'selected':''}>${l}</option>`).join('')}<option value="pending" ${txFilter.type==='pending'?'selected':''}>Details pending</option></select></div></div>
+  ${list.length?txTable(list,true):'<p class="mute">No matching entries.</p>'}</div>`;
+}
+let rep={from:today().slice(0,8)+'01',to:today()};
+function prevDay(s){const d=new Date(s+'T00:00:00');d.setDate(d.getDate()-1);return d.toLocaleDateString('en-CA')}
+function buildReport(){
+  const {from,to}=rep,inR=t=>t.date>=from&&t.date<=to;
+  const open=balances(prevDay(from)),close=balances(to);
+  const funds=sorted().filter(t=>inR(t)&&t.type==='fund');
+  const exp=expenses(from,to);
+  const recv=funds.reduce((a,t)=>a+num(t.amount),0),spent=exp.reduce((a,b)=>a+num(b.amount),0);
+  const byCat={};exp.forEach(b=>byCat[b.cat]=(byCat[b.cat]||0)+num(b.amount));
+  const outs=Object.entries(close.out).filter(([,v])=>v).map(([k,v])=>[wname(k),v]);
+  return{from,to,open,close,funds,exp,recv,spent,byCat,outs};
+}
+function vRep(){
+  const r=buildReport(),np=r.exp.filter(b=>b.cat==='Details pending').length;
+  $('app').innerHTML=`<div class="card noprint"><h2>Report period</h2><div class="row"><div><label for="rf">From</label><input type="date" id="rf" value="${rep.from}"></div><div><label for="rt">To</label><input type="date" id="rt" value="${rep.to}"></div></div>
+   <div class="actions"><button class="btn sm ghost" data-preset="month">This month</button><button class="btn sm ghost" data-preset="last">Last month</button><button class="btn sm ghost" data-preset="week">Last 7 days</button></div>
+   ${np?`<div class="note warn">${np} entr${np>1?'ies are':'y is'} still waiting for bill details. They are shown as "Details pending".</div>`:''}
+   <div class="actions"><button class="btn" id="printRep">Print / Save as PDF</button><button class="btn ghost" id="xlsRep">Download Excel</button></div></div>
+  <div class="card rep" id="report"><h2>Cash account statement</h2>
+   <div class="meta">${db.boss?'For '+esc(db.boss)+' · ':''}${r.from} to ${r.to}${db.owner?' · Prepared by '+esc(db.owner):''}</div>
+   <table><tbody>
+    <tr><td>Opening balance (${r.from})</td><td class="n">${rs(r.open.total)}</td></tr>
+    <tr><td>Add: received during period</td><td class="n">${rs(r.recv)}</td></tr>
+    <tr><td>Less: spent during period</td><td class="n">(${rs(r.spent)})</td></tr></tbody>
+    <tfoot><tr><td>Closing balance (${r.to})</td><td class="n">${rs(r.close.total)}</td></tr></tfoot></table>
+   <p class="mute">Closing balance is made up of: cash in hand ${rs(r.close.cash)} + with workers ${rs(r.close.withW)}</p>
+   <h3>Spending by category</h3>${Object.keys(r.byCat).length?`<table><tbody>${Object.entries(r.byCat).sort((a,b)=>b[1]-a[1]).map(([c,v])=>`<tr><td>${esc(c)}</td><td class="n">${rs(v)}</td></tr>`).join('')}</tbody><tfoot><tr><td>Total</td><td class="n">${rs(r.spent)}</td></tr></tfoot></table>`:'<p class="mute">No expenses in this period.</p>'}
+   <h3>Expense details</h3>${r.exp.length?`<div class="scroll"><table><thead><tr><th>Date</th><th>Description</th><th>Category</th><th>Paid by</th><th>Bill no.</th><th>Bill photo</th><th class="n">Amount</th></tr></thead><tbody>${r.exp.map(b=>`<tr><td style="white-space:nowrap">${b.date}</td><td>${esc(b.desc)}</td><td>${esc(b.cat)}</td><td>${esc(b.who)}</td><td>${esc(b.billNo)}</td><td>${b.photos.filter(p=>p.link).map((p,i)=>`<a class="plink" href="${esc(p.link)}" target="_blank" rel="noopener">${i+1}</a>`).join('')}</td><td class="n">${rs(b.amount)}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="6">Total</td><td class="n">${rs(r.spent)}</td></tr></tfoot></table></div>`:'<p class="mute">None.</p>'}
+   <h3>Money received</h3>${r.funds.length?`<table><tbody>${r.funds.map(t=>`<tr><td style="white-space:nowrap">${t.date}</td><td>${esc(t.note)}</td><td class="n">${rs(t.amount)}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="2">Total</td><td class="n">${rs(r.recv)}</td></tr></tfoot></table>`:'<p class="mute">None.</p>'}
+   <h3>Not yet settled by workers (${r.to})</h3>${r.outs.length?`<table><tbody>${r.outs.map(([n,v])=>`<tr><td>${esc(n)}</td><td class="n">${v<0?'Owed to worker '+rs(-v):rs(v)}</td></tr>`).join('')}</tbody></table>`:'<p class="mute">All settled.</p>'}
+  </div>`;
+}
+// ===== Excel =====
+function linkCells(ws,col,rows){rows.forEach((r,i)=>{const a=XLSX.utils.encode_cell({r:i+1,c:col});if(r.link&&ws[a])ws[a].l={Target:r.link}})}
+function expSheet(exp){
+  const flat=[];exp.forEach(b=>{if(b.photos.length)b.photos.forEach((p,i)=>flat.push({b,p,i}));else flat.push({b})});
+  const aoa=[['Date','Description','Category','Paid by','Bill no.','Amount','Bill photo'],...flat.map(({b,p,i})=>[b.date,b.desc,b.cat,b.who,b.billNo,p&&i?'':b.amount,p?(p.link?'Photo '+(i+1):'Photo '+(i+1)+' (not uploaded)'):''])];
+  const ws=XLSX.utils.aoa_to_sheet(aoa);linkCells(ws,6,flat.map(f=>({link:f.p&&f.p.link})));return ws;
+}
+function downloadExcel(){
+  const r=buildReport(),name=`Cash statement ${r.from} to ${r.to}`;
+  if(!window.XLSX){const html='<html><head><meta charset="utf-8"></head><body>'+$('report').innerHTML+'</body></html>';return dl(new Blob([html],{type:'application/vnd.ms-excel'}),name+'.xls')}
+  const wb=XLSX.utils.book_new();
+  const sum=[['Cash account statement'],[db.boss?'For '+db.boss:''],['Period',r.from+' to '+r.to],[],['Opening balance',r.open.total],['Received',r.recv],['Spent',-r.spent],['Closing balance',r.close.total],['  Cash in hand',r.close.cash],['  With workers',r.close.withW],[],['Spending by category'],...Object.entries(r.byCat)];
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(sum),'Summary');
+  XLSX.utils.book_append_sheet(wb,expSheet(r.exp),'Expenses');
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Date','Note','Amount'],...r.funds.map(t=>[t.date,t.note,num(t.amount)])]),'Received');
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Worker','Amount held'],...r.outs]),'With workers');
+  XLSX.writeFile(wb,name+'.xlsx');
+}
+function fullWorkbook(){
+  const b=balances(),wb=XLSX.utils.book_new();let cash=0;
+  const rows=[['Date','Type','Worker','Details','Cash in','Cash out','Cash in hand after','Status']];
+  for(const t of sorted()){
+    let i=0,o=0;
+    if(t.type==='fund')i=num(t.amount);if(t.type==='advance')o=num(t.amount);
+    if(t.type==='settle'){const r=num(t.returned);r>=0?i=r:o=-r}
+    if(t.type==='direct')o=billSum(t);
+    cash=num(cash+i-o);
+    const det=hasBills(t)?t.bills.map(x=>x.desc+' ('+num(x.amount)+')').join(', '):pending(t)?'Bills total '+num(t.quickTotal):t.note||'';
+    rows.push([t.date,TYPES[t.type],t.worker?wname(t.worker):'',det+(t.type==='settle'?' | bills '+billSum(t)+', returned '+num(t.returned):''),i||'',o||'',cash,pending(t)?'Details pending':'']);
+  }
+  const sum=[['Petty cash accounts'],[db.boss?'For '+db.boss:''],['Last updated',new Date().toLocaleString('en-GB')],[],['Cash in hand',b.cash],['With workers',b.withW],['Total balance',b.total],[],['Worker','Holding'],...db.workers.filter(w=>b.out[w.id]).map(w=>[w.name,b.out[w.id]])];
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(sum),'Summary');
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),'Transactions');
+  XLSX.utils.book_append_sheet(wb,expSheet(expenses()),'Expenses');
+  return XLSX.write(wb,{bookType:'xlsx',type:'array'});
+}
+function dl(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}
+
+// ===== Google Drive sync =====
+let token=null,tokenExp=0,syncing=false,again=false,syncErr='';
+function paintSync(){
+  const c=$('syncChip'),pp=pendingPhotos();
+  c.textContent=!CID()||!drv.on?'Connect Google Drive':syncing?'Syncing…':syncErr?'Sync failed – tap to retry':(drv.last?'Drive synced '+new Date(drv.last).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'Tap to sync')+(pp?` · ${pp} photo${pp>1?'s':''} waiting`:'');
+}
+function getToken(){return new Promise((res,rej)=>{
+  if(token&&Date.now()<tokenExp)return res(token);
+  const g=window.google&&google.accounts&&google.accounts.oauth2;
+  if(!g)return rej(new Error('Google sign-in did not load. Check the internet connection.'));
+  g.initTokenClient({client_id:CID(),scope:SCOPE,
+    callback:r=>{if(r.error)return rej(new Error(r.error_description||r.error));token=r.access_token;tokenExp=Date.now()+(r.expires_in-120)*1000;res(token)},
+    error_callback:e=>rej(new Error(e.type==='popup_closed'?'Sign-in window was closed':e.message||'Sign-in failed'))}).requestAccessToken({prompt:drv.on?'':'consent'});
+})}
+async function gfetch(url,opt={}){
+  for(let i=0;i<2;i++){
+    const r=await fetch(url,{...opt,headers:{...(opt.headers||{}),Authorization:'Bearer '+token}});
+    if(r.status===401&&!i){token=null;await getToken();continue}
+    if(r.status===404){drv.ids={};saveDrv()}
+    if(!r.ok)throw new Error('Google Drive error '+r.status);
+    return r;
+  }
+}
+const q=s=>encodeURIComponent(s);
+async function folder(name,parent){
+  const k=parent+'/'+name;if(drv.ids[k])return drv.ids[k];
+  const r=await(await gfetch(`${API}/files?spaces=drive&fields=files(id)&q=${q(`name='${name}' and mimeType='${FOLDER}' and trashed=false and '${parent}' in parents`)}`)).json();
+  let id=r.files[0]&&r.files[0].id;
+  if(!id)id=(await(await gfetch(`${API}/files?fields=id`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,mimeType:FOLDER,parents:[parent]})})).json()).id;
+  drv.ids[k]=id;saveDrv();return id;
+}
+async function findFile(name,parent){const r=await(await gfetch(`${API}/files?spaces=drive&fields=files(id)&q=${q(`name='${name}' and trashed=false and '${parent}' in parents`)}`)).json();return r.files[0]}
+async function putFile(name,parent,blob,mime,id){
+  if(id)return(await gfetch(`${UP}/files/${id}?uploadType=media&fields=id,webViewLink`,{method:'PATCH',headers:{'Content-Type':mime},body:blob})).json();
+  const fd=new FormData();fd.append('metadata',new Blob([JSON.stringify({name,parents:[parent]})],{type:'application/json'}));fd.append('file',blob);
+  return(await gfetch(`${UP}/files?uploadType=multipart&fields=id,webViewLink`,{method:'POST',body:fd})).json();
+}
+async function uploadPhotos(root){
+  let photosRoot;
+  for(const t of db.tx)for(const [i,p] of (t.photos||[]).entries()){
+    if(p.driveId)continue;
+    const blob=await idb.get(p.pid).catch(()=>null);if(!blob)continue;
+    photosRoot=photosRoot||await folder('Bill photos',root);
+    const mf=await folder(t.date.slice(0,7),photosRoot);
+    const who=(t.type==='direct'?'Self':wname(t.worker)).replace(/[\\/:*?"<>|]/g,'');
+    const r=await putFile(`${t.date} ${who} ${TYPES[t.type]} ${i+1}.jpg`,mf,blob,'image/jpeg');
+    p.driveId=r.id;p.link=r.webViewLink;persist();paintSync();
+    await idb.del(p.pid);
+  }
+}
+function merge(L,R){
+  const del=new Set([...(L.deleted||[]),...(R.deleted||[])]),m=new Map();
+  for(const t of [...R.tx,...L.tx]){const o=m.get(t.id);if(!o||(t.upd||0)>=(o.upd||0))m.set(t.id,t)}
+  const all=[...R.tx,...L.tx];
+  for(const t of m.values())for(const p of t.photos||[])if(!p.driveId){const f=all.flatMap(x=>x.photos||[]).find(x=>x.pid===p.pid&&x.driveId);if(f){p.driveId=f.driveId;p.link=f.link}}
+  const wm=new Map();for(const w of [...R.workers,...L.workers]){const o=wm.get(w.id);if(!o||(w.upd||0)>=(o.upd||0))wm.set(w.id,w)}
+  const s=(L.setUpd||0)>=(R.setUpd||0)?L:R,c=(L.catUpd||0)>=(R.catUpd||0)?L:R;
+  return{...L,tx:[...m.values()].filter(t=>!del.has(t.id)),deleted:[...del],workers:[...wm.values()],cats:c.cats,catUpd:c.catUpd||0,boss:s.boss,owner:s.owner,setUpd:s.setUpd||0};
+}
+async function syncDrive(interactive){
+  if(!CID()){if(interactive){tab='set';render();toast('Set up Google Drive in Settings first')}return}
+  if(syncing){again=true;return}
+  syncing=true;syncErr='';paintSync();
+  try{
+    await getToken();
+    drv.on=true;saveDrv();
+    const root=await folder('Petty Cash Book','root');drv.root=root;
+    await uploadPhotos(root);
+    const f=await findFile(DATA,root);
+    if(f){const r=await(await gfetch(`${API}/files/${f.id}?alt=media`)).json();if(r&&Array.isArray(r.tx))db=merge(db,r)}
+    persist();
+    await putFile(DATA,root,new Blob([JSON.stringify(db)],{type:'application/json'}),'application/json',f&&f.id);
+    if(window.XLSX){const x=await findFile(XLS,root);await putFile(XLS,root,new Blob([fullWorkbook()],{type:XMIME}),XMIME,x&&x.id)}
+    drv.last=new Date().toISOString();saveDrv();
+    if(interactive)toast('Backed up to Google Drive');
+  }catch(e){syncErr=e.message||'error';console.error(e);if(interactive)toast('Drive sync failed: '+syncErr)}
+  syncing=false;
+  if(tab==='rec')paintSync();else render();
+  if(again){again=false;syncDrive(false)}
+}
+
+function vSet(){
+  const b=balances();
+  $('app').innerHTML=`<div class="card"><h2>Google Drive</h2>
+   ${CID()?`<p>${drv.on?`Connected. Last backup: <b>${drv.last?new Date(drv.last).toLocaleString('en-GB'):'never'}</b>. Every new entry is backed up automatically, and bill photos are uploaded with it.`:'Not connected yet. Sign in with the Google account that should keep the accounts.'}</p>
+    <p class="mute">Drive folder "Petty Cash Book" will contain: the app data, an Excel copy of the full accounts (Petty Cash Accounts.xlsx) and a "Bill photos" folder sorted by month.</p>
+    <div class="actions"><button class="btn" id="syncNow">${drv.on?'Backup to Drive now':'Connect Google Drive'}</button>${drv.root?`<a class="btn ghost" href="https://drive.google.com/drive/folders/${esc(drv.root)}" target="_blank" rel="noopener">Open Drive folder</a>`:''}${drv.on?'<button class="btn ghost" id="disconnect">Disconnect</button>':''}</div>`
+   :`<p>To link Google Drive, paste the Google Client ID that was set up for this app.</p><div class="row"><div><label for="cid">Google Client ID</label><input id="cid" placeholder="xxxxxxxx.apps.googleusercontent.com"></div></div><button class="btn" id="saveCid">Save</button>`}
+  </div>
+  <div class="card"><h2>Workers</h2><table><tbody>${db.workers.map(w=>`<tr><td>${esc(w.name)}${w.active===false?' <span class="tag">hidden</span>':''}</td><td class="n">${rs(b.out[w.id]||0)}</td><td class="n"><button class="btn sm ghost" data-toggle="${w.id}">${w.active===false?'Show':'Hide'}</button></td></tr>`).join('')||'<tr><td class="mute">No workers yet.</td></tr>'}</tbody></table>
+   <div class="row" style="margin-top:12px"><div><label for="nw">Add worker</label><input id="nw" placeholder="Name"></div></div><button class="btn" id="addW">Add worker</button></div>
+  <div class="card"><h2>Expense categories</h2><p>${db.cats.map((c,i)=>`<span class="tag">${esc(c)} <button style="border:0;background:none;color:var(--red);cursor:pointer;font-size:14px" data-rmcat="${i}" aria-label="Remove ${esc(c)}">✕</button></span>`).join(' ')}</p>
+   <div class="row"><div><label for="nc">Add category</label><input id="nc"></div></div><button class="btn" id="addC">Add category</button></div>
+  <div class="card"><h2>Report names</h2><div class="row"><div><label for="sb">Boss / company name</label><input id="sb" value="${esc(db.boss)}"></div><div><label for="so">Prepared by</label><input id="so" value="${esc(db.owner)}"></div></div><button class="btn" id="saveNames">Save</button></div>
+  <div class="card"><h2>Backup file on this device</h2><p class="mute">Extra safety: download a copy of all data, or restore from one.</p>
+   <div class="actions"><button class="btn ghost" id="backup">Download backup file</button><label class="btn ghost" style="color:var(--acc);margin:0">Restore from backup file<input type="file" id="restore" accept=".json" hidden></label></div></div>`;
+}
+
+// ===== Events =====
+const viewer=$('viewer');
+viewer.addEventListener('click',()=>viewer.style.display='none');
+$('syncChip').addEventListener('click',()=>CID()?syncDrive(true):(tab='set',render()));
+document.addEventListener('click',async e=>{
+  const el=e.target.closest('button,[data-tab],[data-view]');if(!el||el.id==='syncChip')return;const ds=el.dataset;
+  if(ds.view){e.preventDefault();const u=await photoUrl(ds.view);if(u){viewer.querySelector('img').src=u;viewer.style.display='flex'}else toast('This photo is not on this device');return}
+  if(ds.tab){tab=ds.tab;confirmDel=null;if(tab==='rec'&&!editing)draft=null;return render()}
+  if(ds.mode){mode=ds.mode;draft=newDraft(mode);return render()}
+  if(ds.settle){tab='rec';mode='settle';editing=null;draft=newDraft('settle',ds.settle,true);return render()}
+  if(ds.give){tab='rec';mode='advance';editing=null;draft=newDraft('advance',ds.give);return render()}
+  if(ds.rmbill){draft.bills.splice(+ds.rmbill,1);return render()}
+  if(ds.rmph){const[p]=draft.photos.splice(+ds.rmph,1);if(!p.driveId&&!editing)idb.del(p.pid);return render()}
+  if(ds.edit){const t=db.tx.find(x=>x.id===ds.edit);editing=t.id;draft=clone(t);draft.amount=t.amount??'';draft.returned=t.returned??'';draft.photos=draft.photos||[];draft.quickTotal=t.quickTotal||'';draft.later=false;
+    if(draft.bills&&!draft.bills.length){draft.bills=[{desc:'',cat:'',billNo:'',amount:''}];draft.origQuick=t.quickTotal}
+    tab='rec';return render()}
+  if(ds.del){if(confirmDel===ds.del){db.tx=db.tx.filter(t=>t.id!==ds.del);db.deleted.push(ds.del);confirmDel=null;return save('Deleted')}confirmDel=ds.del;return render()}
+  if(ds.toggle){const w=db.workers.find(x=>x.id===ds.toggle);w.active=w.active===false;w.upd=Date.now();return save()}
+  if(ds.rmcat){db.cats.splice(+ds.rmcat,1);db.catUpd=Date.now();return save()}
+  if(ds.preset){const d=new Date();let f,t;if(ds.preset==='month'){f=new Date(d.getFullYear(),d.getMonth(),1);t=d}if(ds.preset==='last'){f=new Date(d.getFullYear(),d.getMonth()-1,1);t=new Date(d.getFullYear(),d.getMonth(),0)}if(ds.preset==='week'){t=d;f=new Date(d);f.setDate(d.getDate()-6)}rep={from:f.toLocaleDateString('en-CA'),to:t.toLocaleDateString('en-CA')};return render()}
+  switch(el.id){
+    case 'addBill':draft.bills.push({desc:'',cat:'',billNo:'',amount:''});render();document.querySelector(`[data-b="${draft.bills.length-1}"]`).focus();break;
+    case 'saveTx':saveTx();break;
+    case 'cancelEdit':editing=null;draft=null;tab='tx';render();break;
+    case 'addW':{const n=$('nw').value.trim();if(!n)return toast('Enter a name');if(db.workers.some(w=>w.name.toLowerCase()===n.toLowerCase()))return toast('Already added');db.workers.push({id:uid(),name:n,active:true,upd:Date.now()});save('Worker added');break}
+    case 'addC':{const n=$('nc').value.trim();if(n&&!db.cats.includes(n)){db.cats.push(n);db.catUpd=Date.now();save('Category added')}break}
+    case 'saveNames':db.boss=$('sb').value.trim();db.owner=$('so').value.trim();db.setUpd=Date.now();save('Saved');break;
+    case 'saveCid':{const v=$('cid').value.trim();if(!/\.apps\.googleusercontent\.com$/.test(v))return toast('That does not look like a Google Client ID');drv.cid=v;saveDrv();render();break}
+    case 'syncNow':syncDrive(true);break;
+    case 'disconnect':drv.on=false;token=null;saveDrv();render();toast('Drive disconnected on this device');break;
+    case 'backup':dl(new Blob([JSON.stringify(db,null,1)],{type:'application/json'}),`petty-cash-backup-${today()}.json`);break;
+    case 'printRep':window.print();break;
+    case 'xlsRep':downloadExcel();break;
+  }
+});
+document.addEventListener('input',e=>{
+  const el=e.target;
+  if(el.dataset.b!==undefined){draft.bills[+el.dataset.b][el.dataset.k]=el.value;return liveCalc()}
+  const map={f_date:'date',f_amount:'amount',f_note:'note',f_returned:'returned',f_qt:'quickTotal'};
+  if(map[el.id]){draft[map[el.id]]=el.value;return liveCalc()}
+  if(el.id==='fq'){txFilter.q=el.value;const p=el.selectionStart;vTx();$('fq').focus();$('fq').setSelectionRange(p,p)}
+});
+document.addEventListener('change',e=>{
+  const el=e.target;
+  if(el.dataset.b!==undefined&&el.tagName==='SELECT'){draft.bills[+el.dataset.b][el.dataset.k]=el.value}
+  if(el.id==='f_worker'){draft.worker=el.value;render()}
+  if(el.id==='f_later'){draft.later=el.checked;render()}
+  if((el.id==='f_cam'||el.id==='f_gal')&&el.files.length)addPhotos([...el.files]);
+  if(el.id==='ft'){txFilter.type=el.value;vTx()}
+  if(el.id==='rf'||el.id==='rt'){rep[el.id==='rf'?'from':'to']=el.value;render()}
+  if(el.id==='restore'&&el.files[0]){const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!Array.isArray(d.tx))throw 0;d.deleted=d.deleted||[];db=d;save('Backup restored')}catch(x){toast('That file is not a valid backup')}};r.readAsText(el.files[0])}
+});
+render();
+}
+</script>
+</body>
+</html>
