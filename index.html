@@ -63,12 +63,16 @@ input:focus,select:focus,button:focus-visible{outline:2px solid var(--acc);outli
 #viewer{position:fixed;inset:0;background:#000d;display:none;align-items:center;justify-content:center;z-index:20;cursor:zoom-out}
 #viewer img{max-width:96vw;max-height:92vh}
 .steps li{margin-bottom:6px}
+#acctSel{width:auto;max-width:60vw;font-size:15px;padding:6px 10px;border-radius:99px;border:0;font-weight:600}
+.acctTitle{font-size:20px;margin:4px 0 12px}.acctLine{margin:0 0 10px}
+tr.cur td{background:var(--acc2)}
 .rep h2{font-size:20px}.rep .meta{color:var(--mute);margin-bottom:12px}
+@media(max-width:600px){.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{border:0;padding:2px 0;text-align:left}}
 @media print{header,nav,.noprint,#toast{display:none!important}body{background:#fff}main{padding:0;max-width:none}.card{border:0;padding:0}.rep table{font-size:12px}}
 </style>
 </head>
 <body>
-<header><h1>Petty Cash Book</h1><span id="hdrCash"></span><button id="syncChip" type="button"></button></header>
+<header><h1>Petty Cash Book</h1><select id="acctSel" aria-label="Current account"></select><span id="hdrCash"></span><button id="syncChip" type="button"></button></header>
 <nav id="nav"></nav>
 <main id="app"></main>
 <div id="viewer"><img alt="Bill photo"></div>
@@ -78,12 +82,13 @@ input:focus,select:focus,button:focus-visible{outline:2px solid var(--acc);outli
 // ===== Settings: paste your Google OAuth Client ID here (or enter it in the app under Settings) =====
 const GOOGLE_CLIENT_ID='10987193268-b0idbr47otf6p85sumivsukfsqi8mrer.apps.googleusercontent.com';
 
-const KEY='pettycash.v1',DKEY='pettycash.drive';
+const KEY='pettycash.v2',OLDKEY='pettycash.v1',DKEY='pettycash.drive',UKEY='pettycash.ui';
 const TABS=[['home','Dashboard'],['rec','Record'],['tx','Transactions'],['rep','Reports'],['set','Settings']];
-const TYPES={fund:'Received from boss',advance:'Given to worker',settle:'Worker bills',direct:'My own expense'};
+const TYPES={fund:'Received from boss',advance:'Given to worker',settle:'Worker bills',direct:'My own expense',transfer:'Move to another account',ret:'Returned to boss'};
+const SHORT={fund:'Received',advance:'Given to worker',settle:'Worker bills',direct:'My expense',transfer:'Moved',ret:'Returned to boss'};
 const API='https://www.googleapis.com/drive/v3',UP='https://www.googleapis.com/upload/drive/v3';
 const SCOPE='https://www.googleapis.com/auth/drive.file',FOLDER='application/vnd.google-apps.folder';
-const DATA='petty-cash-data.json',XLS='Petty Cash Accounts.xlsx',XMIME='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const DATA='petty-cash-data-v2.json',XLS='Petty Cash Accounts.xlsx',XMIME='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const today=()=>new Date().toLocaleDateString('en-CA');
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -91,21 +96,32 @@ const num=v=>Math.round((parseFloat(v)||0)*100)/100;
 const rs=v=>'Rs '+num(v).toLocaleString('en-LK',{minimumFractionDigits:2,maximumFractionDigits:2});
 const $=id=>document.getElementById(id);
 const clone=o=>JSON.parse(JSON.stringify(o));
-function seed(){return{owner:'',boss:'',workers:[],cats:['Transport','Food & refreshments','Stationery & printing','Repairs & maintenance','Utilities & bills','Supplies & goods','Services','Other'],tx:[],deleted:[]}}
-let db;try{db=JSON.parse(localStorage.getItem(KEY))||seed()}catch(e){db=seed()}
-db.deleted=db.deleted||[];
-let drv;try{drv=JSON.parse(localStorage.getItem(DKEY))||{}}catch(e){drv={}}drv.ids=drv.ids||{};
+const DEFCATS=['Transport','Food & refreshments','Stationery & printing','Repairs & maintenance','Utilities & bills','Supplies & goods','Services','Other'];
+function seed(){return{owner:'',boss:'',workers:[],cats:DEFCATS.slice(),accounts:[],tx:[],deleted:[]}}
+function load(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}}
+let db=load(KEY);
+if(!db){const old=load(OLDKEY);db=seed();if(old){db.workers=old.workers||[];db.cats=old.cats||db.cats;db.owner=old.owner||'';db.boss=old.boss||''}}
+db.deleted=db.deleted||[];db.accounts=db.accounts||[];
+let drv=load(DKEY)||{};drv.ids=drv.ids||{};
+let ui=load(UKEY)||{};
 const CID=()=>GOOGLE_CLIENT_ID||drv.cid||'';
-let tab='home',mode='fund',editing=null,draft=null,confirmDel=null;
+let tab='home',mode='fund',editing=null,draft=null,confirmDel=null,closing=null;
 function persist(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){toast('Could not save on this device! Sync to Drive now.')}}
 function saveDrv(){try{localStorage.setItem(DKEY,JSON.stringify(drv))}catch(e){}}
+function saveUi(){try{localStorage.setItem(UKEY,JSON.stringify(ui))}catch(e){}}
 let autoT;
 function save(msg){persist();if(msg)toast(msg);render();if(drv.on&&CID()){clearTimeout(autoT);autoT=setTimeout(()=>syncDrive(false),1200)}}
 function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('show'),3000)}
 const wname=id=>(db.workers.find(w=>w.id===id)||{}).name||'(removed)';
+const acc=id=>db.accounts.find(a=>a.id===id);
+const aname=id=>(acc(id)||{}).name||'(no account)';
+const openAccts=()=>db.accounts.filter(a=>a.status!=='closed');
+const isClosed=id=>(acc(id)||{}).status==='closed';
+function cur(){if(ui.acct&&acc(ui.acct))return ui.acct;const o=openAccts()[0]||db.accounts[0];return o?o.id:''}
 const hasBills=t=>!!(t.bills&&t.bills.length);
 const billSum=t=>hasBills(t)?t.bills.reduce((a,b)=>a+num(b.amount),0):num(t.quickTotal);
 const pending=t=>(t.type==='settle'||t.type==='direct')&&!hasBills(t)&&num(t.quickTotal)>0;
+const touches=(t,a)=>t.acct===a||(t.type==='transfer'&&t.to===a);
 const sorted=()=>[...db.tx].sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:a.created-b.created);
 const pendingPhotos=()=>db.tx.reduce((a,t)=>a+(t.photos||[]).filter(p=>!p.driveId).length,0);
 
@@ -128,12 +144,15 @@ async function addPhotos(files){
 function fillThumbs(){document.querySelectorAll('img[data-pid]').forEach(async img=>{const u=await photoUrl(img.dataset.pid);if(u)img.src=u;else img.alt='Missing on this device'})}
 function photosHtml(t){return(t.photos||[]).map((p,i)=>p.link?`<a class="plink" href="${esc(p.link)}" target="_blank" rel="noopener">Photo ${i+1}</a>`:`<a class="plink" href="#" data-view="${esc(p.pid)}">Photo ${i+1} (not uploaded)</a>`).join('')}
 
-// ===== Balances =====
-function balances(upto,skipId){
+// ===== Balances (acct = one account id, or empty for all accounts together) =====
+function balances(upto,skipId,acct){
   let cash=0;const out={};
   for(const t of db.tx){
     if(upto&&t.date>upto)continue;if(t.id===skipId)continue;
+    if(t.type==='transfer'){if(acct){if(t.acct===acct)cash-=num(t.amount);if(t.to===acct)cash+=num(t.amount)}continue}
+    if(acct&&t.acct!==acct)continue;
     if(t.type==='fund')cash+=num(t.amount);
+    if(t.type==='ret')cash-=num(t.amount);
     if(t.type==='advance'){cash-=num(t.amount);out[t.worker]=(out[t.worker]||0)+num(t.amount)}
     if(t.type==='settle'){const r=num(t.returned);cash+=r;out[t.worker]=(out[t.worker]||0)-billSum(t)-r}
     if(t.type==='direct')cash-=billSum(t);
@@ -142,61 +161,87 @@ function balances(upto,skipId){
   const withW=Object.values(out).reduce((a,b)=>a+b,0);
   return{cash:num(cash),out,withW:num(withW),total:num(cash+withW)};
 }
-function expenses(from,to){
-  return sorted().filter(t=>(t.type==='settle'||t.type==='direct')&&(!from||t.date>=from)&&(!to||t.date<=to)&&billSum(t)).flatMap(t=>{
+function expenses(from,to,acct){
+  return sorted().filter(t=>(t.type==='settle'||t.type==='direct')&&(!acct||t.acct===acct)&&(!from||t.date>=from)&&(!to||t.date<=to)&&billSum(t)).flatMap(t=>{
     const who=t.type==='direct'?'Self':wname(t.worker);
     const lines=hasBills(t)?t.bills:[{desc:'Bills – details pending',cat:'Details pending',billNo:'',amount:num(t.quickTotal)}];
-    return lines.map((b,i)=>({...b,date:t.date,who,photos:i?[]:(t.photos||[])}));
+    return lines.map((b,i)=>({...b,date:t.date,who,acct:aname(t.acct),photos:i?[]:(t.photos||[])}));
   });
+}
+function prevDay(s){const d=new Date(s+'T00:00:00');d.setDate(d.getDate()-1);return d.toLocaleDateString('en-CA')}
+function figures(acct,from,to){
+  const inR=t=>t.date>=from&&t.date<=to,tx=db.tx.filter(inR),sum=a=>a.reduce((s,t)=>s+num(t.amount),0);
+  const open=balances(prevDay(from),null,acct),close=balances(to,null,acct);
+  const recv=sum(tx.filter(t=>t.type==='fund'&&(!acct||t.acct===acct)));
+  const ret=sum(tx.filter(t=>t.type==='ret'&&(!acct||t.acct===acct)));
+  const tin=acct?sum(tx.filter(t=>t.type==='transfer'&&t.to===acct)):0,tout=acct?sum(tx.filter(t=>t.type==='transfer'&&t.acct===acct)):0;
+  const spent=expenses(from,to,acct).reduce((a,b)=>a+num(b.amount),0);
+  return{open,close,recv:num(recv),ret:num(ret),tin:num(tin),tout:num(tout),spent:num(spent)};
 }
 
 // ===== Views =====
 function render(){
   $('nav').innerHTML=TABS.map(([k,l])=>`<button data-tab="${k}" class="${k===tab?'on':''}">${l}</button>`).join('');
-  $('hdrCash').textContent='Cash in hand: '+rs(balances().cash);
+  const c=cur(),op=openAccts(),cl=db.accounts.filter(a=>a.status==='closed');
+  $('acctSel').innerHTML=db.accounts.length?op.map(a=>`<option value="${a.id}" ${a.id===c?'selected':''}>${esc(a.name)}</option>`).join('')+(cl.length?`<optgroup label="Closed">${cl.map(a=>`<option value="${a.id}" ${a.id===c?'selected':''}>${esc(a.name)} (closed)</option>`).join('')}</optgroup>`:''):'<option value="">No accounts yet</option>';
+  $('hdrCash').textContent='Total cash in hand: '+rs(balances().cash);
   paintSync();
   ({home:vHome,rec:vRec,tx:vTx,rep:vRep,set:vSet})[tab]();
   fillThumbs();
 }
+const newAcctForm=()=>`<div class="row"><div><label for="na">New account name</label><input id="na" placeholder="e.g. Christmas Party"></div></div><button class="btn" id="addA">Create account</button>`;
 function vHome(){
-  const b=balances(),m=today().slice(0,7);
-  const spent=db.tx.filter(t=>t.date.startsWith(m)&&(t.type==='settle'||t.type==='direct')).reduce((a,t)=>a+billSum(t),0);
+  if(!db.accounts.length){$('app').innerHTML=`<div class="card"><h2>Create your first account</h2><p>Make one account for each fund the boss gives you money for, such as Staff Petty, Food or Christmas Party.</p>${newAcctForm()}</div>`;return}
+  const c=cur(),b=balances(null,null,c),m=today().slice(0,7),op=openAccts();
+  const spent=db.tx.filter(t=>t.acct===c&&t.date.startsWith(m)&&(t.type==='settle'||t.type==='direct')).reduce((a,t)=>a+billSum(t),0);
   const ws=db.workers.filter(w=>w.active!==false||b.out[w.id]);
-  const pend=sorted().filter(pending).reverse();
-  $('app').innerHTML=`<div class="kpis">
-   <div class="kpi main"><small>Total balance (cash + with workers)</small><b>${rs(b.total)}</b></div>
+  const pend=sorted().filter(t=>t.acct===c&&pending(t)).reverse();
+  const all=op.map(a=>[a,balances(null,null,a.id)]),tot=balances();
+  $('app').innerHTML=`${op.length>1?`<div class="card"><h2>All accounts</h2><div class="scroll"><table><thead><tr><th>Account</th><th class="n">Cash in hand</th><th class="n">With workers</th><th class="n">Balance</th><th></th></tr></thead><tbody>${all.map(([a,x])=>`<tr${a.id===c?' class="cur"':''}><td>${esc(a.name)}</td><td class="n">${rs(x.cash)}</td><td class="n">${rs(x.withW)}</td><td class="n">${rs(x.total)}</td><td class="n">${a.id===c?'<span class="tag">Showing</span>':`<button class="btn sm ghost" data-acct="${a.id}">Open</button>`}</td></tr>`).join('')}</tbody><tfoot><tr><td>Total</td><td class="n">${rs(tot.cash)}</td><td class="n">${rs(tot.withW)}</td><td class="n">${rs(tot.total)}</td><td></td></tr></tfoot></table></div></div>`:''}
+  <h2 class="acctTitle">${esc(aname(c))}${isClosed(c)?' <span class="tag">closed</span>':''}</h2>
+  <div class="kpis">
+   <div class="kpi main"><small>Account balance (cash + with workers)</small><b>${rs(b.total)}</b></div>
    <div class="kpi"><small>Cash in hand</small><b>${rs(b.cash)}</b></div>
    <div class="kpi"><small>With workers (not settled)</small><b>${rs(b.withW)}</b></div>
    <div class="kpi"><small>Spent this month</small><b>${rs(spent)}</b></div></div>
-  <div class="card"><h2>Workers</h2>${ws.length?`<div class="workers">${ws.map(w=>{const v=b.out[w.id]||0;return`<div class="wk"><b>${esc(w.name)}</b><div class="amt ${v<0?'bad':v?'':'mute'}">${v<0?'You owe them '+rs(-v):v?'Holding '+rs(v):'Nothing pending'}</div>
-    <div class="actions"><button class="btn sm" data-settle="${w.id}">Bills returned</button><button class="btn sm ghost" data-give="${w.id}">Give money</button></div></div>`}).join('')}</div>`:'<p class="mute">Add your workers under <b>Settings</b>.</p>'}</div>
+  ${isClosed(c)?'':`<div class="card"><h2>Workers</h2>${ws.length?`<div class="workers">${ws.map(w=>{const v=b.out[w.id]||0;return`<div class="wk"><b>${esc(w.name)}</b><div class="amt ${v<0?'bad':v?'':'mute'}">${v<0?'You owe them '+rs(-v):v?'Holding '+rs(v):'Nothing pending'}</div>
+    <div class="actions"><button class="btn sm" data-settle="${w.id}">Bills returned</button><button class="btn sm ghost" data-give="${w.id}">Give money</button></div></div>`}).join('')}</div>`:'<p class="mute">Add your workers under <b>Settings</b>.</p>'}</div>`}
   ${pend.length?`<div class="card"><h2>Bills waiting for details (${pend.length})</h2><table><tbody>${pend.map(t=>`<tr><td style="white-space:nowrap">${t.date}</td><td>${t.type==='direct'?'Self':esc(wname(t.worker))}</td><td class="n">${rs(t.quickTotal)}</td><td>${(t.photos||[]).length} photo(s)</td><td class="n"><button class="btn sm ghost" data-edit="${t.id}">Add details</button></td></tr>`).join('')}</tbody></table></div>`:''}
-  <div class="card"><h2>Recent entries</h2>${db.tx.length?txTable(sorted().reverse().slice(0,8),false):'<p class="mute">Nothing recorded yet. Start with <b>Record → Received from boss</b>.</p>'}</div>`;
+  <div class="card"><h2>Recent entries</h2>${db.tx.some(t=>touches(t,c))?txTable(sorted().reverse().filter(t=>touches(t,c)).slice(0,8),false,false):'<p class="mute">Nothing recorded in this account yet. Start with <b>Record → Received from boss</b>.</p>'}</div>`;
 }
-function txTable(list,actions){
-  return `<div class="scroll"><table><thead><tr><th>Date</th><th>Type</th><th>Worker</th><th>Details</th><th class="n">Amount</th>${actions?'<th></th>':''}</tr></thead><tbody>${list.map(t=>{
-    const amt=t.type==='settle'||t.type==='direct'?billSum(t):num(t.amount);
-    let det=hasBills(t)?t.bills.map(x=>esc(x.desc)).join(', '):pending(t)?'<span class="tag pend">Details pending</span>':esc(t.note);
+function txAmt(t){return t.type==='settle'||t.type==='direct'?billSum(t):num(t.amount)}
+function txTable(list,actions,showAcct){
+  return `<div class="scroll"><table class="stack"><thead><tr><th>Date</th>${showAcct?'<th>Account</th>':''}<th>Type</th><th>Worker</th><th>Details</th><th class="n">Amount</th>${actions?'<th></th>':''}</tr></thead><tbody>${list.map(t=>{
+    let det=t.type==='transfer'?`${esc(aname(t.acct))} → ${esc(aname(t.to))}${t.note?' · '+esc(t.note):''}`:hasBills(t)?t.bills.map(x=>esc(x.desc)).join(', '):pending(t)?'<span class="tag pend">Details pending</span>':esc(t.note);
     if(t.type==='settle')det+=` <span class="mute">· returned ${rs(t.returned)}</span>`;
     if((t.photos||[]).length)det+='<br>'+photosHtml(t);
-    return `<tr><td style="white-space:nowrap">${t.date}</td><td><span class="tag">${TYPES[t.type]}</span></td><td>${t.worker?esc(wname(t.worker)):'—'}</td><td>${det}</td><td class="n">${rs(amt)}</td>${actions?`<td class="n"><button class="btn sm ghost" data-edit="${t.id}">${pending(t)?'Add details':'Edit'}</button> <button class="btn sm danger" data-del="${t.id}">${confirmDel===t.id?'Confirm delete':'Delete'}</button></td>`:''}</tr>`}).join('')}</tbody></table></div>`;
+    const locked=isClosed(t.acct)||(t.type==='transfer'&&isClosed(t.to));
+    return `<tr><td style="white-space:nowrap">${t.date}</td>${showAcct?`<td>${esc(aname(t.acct))}</td>`:''}<td><span class="tag">${SHORT[t.type]}</span></td><td>${t.worker?esc(wname(t.worker)):'—'}</td><td>${det}</td><td class="n">${rs(txAmt(t))}</td>${actions?`<td class="n">${locked?'<span class="mute">Account closed</span>':`<button class="btn sm ghost" data-edit="${t.id}">${pending(t)?'Add details':'Edit'}</button> <button class="btn sm danger" data-del="${t.id}">${confirmDel===t.id?'Confirm delete':'Delete'}</button>`}</td>`:''}</tr>`}).join('')}</tbody></table></div>`;
 }
-function newDraft(type,worker,later){return{type,date:today(),amount:'',note:'',worker:worker||'',returned:'',quickTotal:'',later:!!later,photos:[],bills:type==='settle'||type==='direct'?[{desc:'',cat:'',billNo:'',amount:''}]:null}}
+function newDraft(type,worker,later){return{type,date:today(),amount:'',note:'',worker:worker||'',to:'',returned:'',quickTotal:'',later:!!later,photos:[],bills:type==='settle'||type==='direct'?[{desc:'',cat:'',billNo:'',amount:''}]:null}}
 function vRec(){
+  const c=editing?(db.tx.find(x=>x.id===editing)||{}).acct:cur();
+  if(!db.accounts.length){$('app').innerHTML=`<div class="card"><h2>Create an account first</h2>${newAcctForm()}</div>`;return}
+  if(isClosed(c)){$('app').innerHTML=`<div class="card"><h2>${esc(aname(c))} is closed</h2><p>Pick an open account at the top, or reopen this one in <b>Settings</b> to add entries.</p></div>`;return}
   if(!draft)draft=newDraft(mode);
   const d=draft,active=db.workers.filter(w=>w.active!==false||w.id===d.worker);
   const wsel=`<div><label for="f_worker">Worker</label><select id="f_worker"><option value="">Select worker…</option>${active.map(w=>`<option value="${w.id}" ${w.id===d.worker?'selected':''}>${esc(w.name)}</option>`).join('')}</select></div>`;
+  const amt=l=>`<div><label for="f_amount">${l} (Rs)</label><input id="f_amount" type="number" step="0.01" inputmode="decimal" value="${esc(d.amount)}"></div>`;
+  const note=(l,p)=>`<div class="row"><div><label for="f_note">${l}</label><input id="f_note" value="${esc(d.note)}" placeholder="${p||''}"></div></div>`;
   let body=`<div class="row"><div><label for="f_date">Date</label><input type="date" id="f_date" value="${d.date}"></div>`;
-  if(d.type==='fund')body+=`<div><label for="f_amount">Amount received (Rs)</label><input id="f_amount" type="number" step="0.01" inputmode="decimal" value="${esc(d.amount)}"></div></div><div class="row"><div><label for="f_note">Note (optional)</label><input id="f_note" value="${esc(d.note)}" placeholder="e.g. For office expenses this week"></div></div>`;
-  if(d.type==='advance')body+=wsel+`<div><label for="f_amount">Amount given (Rs)</label><input id="f_amount" type="number" step="0.01" inputmode="decimal" value="${esc(d.amount)}"></div></div><div class="row"><div><label for="f_note">What is it for?</label><input id="f_note" value="${esc(d.note)}" placeholder="e.g. Buy cement and paint"></div></div>`;
+  if(d.type==='fund')body+=amt('Amount received')+`</div>`+note('Note (optional)','e.g. For this week\'s expenses');
+  if(d.type==='ret')body+=amt('Amount given back')+`</div>`+note('Note (optional)','e.g. Balance after the party');
+  if(d.type==='advance')body+=wsel+amt('Amount given')+`</div>`+note('What is it for?','e.g. Buy cement and paint');
+  if(d.type==='transfer'){const others=openAccts().filter(a=>a.id!==c);
+    body+=`<div><label for="f_to">Move to account</label><select id="f_to"><option value="">Select account…</option>${others.map(a=>`<option value="${a.id}" ${a.id===d.to?'selected':''}>${esc(a.name)}</option>`).join('')}</select></div>`+amt('Amount to move')+`</div>`+note('Reason (optional)','e.g. Food account ran short')+`<div class="note">${esc(aname(c))} has <b>${rs(balances(null,editing,c).cash)}</b> cash in hand.${others.length?'':' Create another account first.'}</div>`}
   if(d.type==='settle'||d.type==='direct'){
     body+=(d.type==='settle'?wsel:'')+`</div>`;
-    if(d.type==='settle'&&d.worker){const o=balances(null,editing).out[d.worker]||0;body+=`<div class="note">${esc(wname(d.worker))} currently holds <b>${rs(o)}</b>.</div>`}
+    if(d.type==='settle'&&d.worker){const o=balances(null,editing,c).out[d.worker]||0;body+=`<div class="note">${esc(wname(d.worker))} holds <b>${rs(o)}</b> from this account.</div>`}
     body+=`<label class="chk"><input type="checkbox" id="f_later" ${d.later?'checked':''}> Enter only the total now. Add the bill details later.</label>`;
     if(d.later)body+=`<div class="row"><div><label for="f_qt">Total of all bills (Rs)</label><input id="f_qt" type="number" step="0.01" inputmode="decimal" value="${esc(d.quickTotal)}"></div></div>`;
     else body+=`<h3>Bills</h3><div class="scroll"><table class="bills"><thead><tr><th>What was bought / paid for</th><th>Category</th><th>Bill no.</th><th class="n">Amount</th><th></th></tr></thead><tbody>${d.bills.map((b,i)=>`<tr>
       <td><input data-b="${i}" data-k="desc" value="${esc(b.desc)}" list="descs" style="min-width:180px"></td>
-      <td><select data-b="${i}" data-k="cat" style="min-width:150px"><option value="">Category…</option>${db.cats.map(c=>`<option ${c===b.cat?'selected':''}>${esc(c)}</option>`).join('')}</select></td>
+      <td><select data-b="${i}" data-k="cat" style="min-width:150px"><option value="">Category…</option>${db.cats.map(x=>`<option ${x===b.cat?'selected':''}>${esc(x)}</option>`).join('')}</select></td>
       <td><input data-b="${i}" data-k="billNo" value="${esc(b.billNo)}" style="width:90px"></td>
       <td><input data-b="${i}" data-k="amount" type="number" step="0.01" inputmode="decimal" value="${esc(b.amount)}" style="width:120px;text-align:right"></td>
       <td>${d.bills.length>1?`<button class="btn sm danger" data-rmbill="${i}" aria-label="Remove bill">✕</button>`:''}</td></tr>`).join('')}</tbody></table></div>
@@ -204,25 +249,26 @@ function vRec(){
       <button class="btn sm ghost" id="addBill" style="margin-top:8px">+ Add another bill</button>`;
     body+=`<div class="note" id="billTot"></div>`;
     if(d.type==='settle')body+=`<div class="row"><div><label for="f_returned">Cash the worker gave back (Rs)</label><input id="f_returned" type="number" step="0.01" inputmode="decimal" value="${esc(d.returned)}"></div><div><label for="f_note">Note (optional)</label><input id="f_note" value="${esc(d.note)}"></div></div><div id="settleChk"></div>`;
-    else body+=`<div class="row"><div><label for="f_note">Note (optional)</label><input id="f_note" value="${esc(d.note)}"></div></div>`;
+    else body+=note('Note (optional)');
     body+=`<h3>Bill photos</h3>${d.photos.length?'':`<p class="mute">${d.later?'Attach photos of the bills so you can add the details later.':'Optional: attach photos of the bills.'}</p>`}
       <div class="photos">${d.photos.map((p,i)=>`<figure>${p.link&&!urls[p.pid]?`<a class="ondrive" href="${esc(p.link)}" target="_blank" rel="noopener">Open on Drive</a>`:`<img data-pid="${esc(p.pid)}" data-view="${esc(p.pid)}" alt="Bill photo ${i+1}">`}<button class="btn sm danger" data-rmph="${i}">Remove</button></figure>`).join('')}</div>
       <div class="actions"><label class="btn ghost" style="margin:0;color:var(--acc)">Take photo<input type="file" accept="image/*" capture="environment" id="f_cam" hidden></label><label class="btn ghost" style="margin:0;color:var(--acc)">Choose photos<input type="file" accept="image/*" multiple id="f_gal" hidden></label></div>`;
   }
-  $('app').innerHTML=`${editing?'':`<div class="seg">${Object.entries(TYPES).map(([k,l])=>`<button data-mode="${k}" class="${k===d.type?'on':''}">${l}</button>`).join('')}</div>`}
+  $('app').innerHTML=`<p class="acctLine">Account: <b>${esc(aname(c))}</b>${editing?'':' <span class="mute">(change it at the top)</span>'}</p>${editing?'':`<div class="seg">${Object.entries(TYPES).map(([k,l])=>`<button data-mode="${k}" class="${k===d.type?'on':''}">${l}</button>`).join('')}</div>`}
    <div class="card"><h2>${editing?(d.origQuick?'Add bill details: ':'Edit: '):''}${TYPES[d.type]}</h2>${body}
    <div class="actions"><button class="btn" id="saveTx">${editing?'Save changes':'Save entry'}</button>${editing?'<button class="btn ghost" id="cancelEdit">Cancel</button>':''}</div></div>`;
   liveCalc();
 }
 function liveCalc(){
   const d=draft;if(!d||!d.bills)return;
+  const c=editing?(db.tx.find(x=>x.id===editing)||{}).acct:cur();
   const tot=d.later?num(d.quickTotal):d.bills.reduce((a,b)=>a+num(b.amount),0);
   if($('billTot')){let h=`Bills total: <b>${rs(tot)}</b>`;
     if(d.origQuick&&!d.later)h+=num(d.origQuick)===num(tot)?` <span class="ok">✔ matches the total recorded earlier (${rs(d.origQuick)})</span>`:` <span class="bad">The total recorded earlier was ${rs(d.origQuick)}. Check the bill amounts.</span>`;
     $('billTot').innerHTML=h;$('billTot').className='note'+(d.origQuick&&!d.later&&num(d.origQuick)!==num(tot)?' warn':'')}
   if(d.type==='settle'&&$('settleChk')){
     if(!d.worker){$('settleChk').innerHTML='';return}
-    const o=balances(null,editing).out[d.worker]||0,due=num(o-tot),left=num(o-tot-num(d.returned));
+    const o=balances(null,editing,c).out[d.worker]||0,due=num(o-tot),left=num(o-tot-num(d.returned));
     let msg=due>=0?`Worker should give back <b>${rs(due)}</b>.`:`Bills are more than the amount held. You owe the worker <b>${rs(-due)}</b> (enter it as a minus amount if you pay them now).`;
     if(d.returned!=='')msg+=left===0?` <span class="ok">✔ Fully settled.</span>`:left>0?` <span class="bad">${rs(left)} still not accounted for. It stays as an amount the worker holds.</span>`:` <span class="bad">Worker gave back ${rs(-left)} too much. Check the amounts.</span>`;
     $('settleChk').innerHTML=`<div class="note ${d.returned!==''&&left!==0?'warn':''}">${msg}</div>`;
@@ -230,9 +276,14 @@ function liveCalc(){
 }
 function saveTx(){
   const d=draft,t=clone(d);delete t.later;delete t.origQuick;
+  const old=editing&&db.tx.find(x=>x.id===editing);t.acct=old?old.acct:cur();
+  if(!t.acct)return toast('Create an account first');
   if(!d.date)return toast('Enter a date');
   if((d.type==='advance'||d.type==='settle')&&!d.worker)return toast('Select the worker');
-  if(d.type==='fund'||d.type==='advance'){if(num(d.amount)<=0)return toast('Enter the amount');t.amount=num(d.amount);delete t.bills;delete t.photos}
+  if(d.type==='transfer'&&!d.to)return toast('Select the account to move money to');
+  if(['fund','advance','transfer','ret'].includes(d.type)){if(num(d.amount)<=0)return toast('Enter the amount');t.amount=num(d.amount);delete t.bills;delete t.photos;delete t.returned;delete t.quickTotal}
+  if(d.type!=='transfer')delete t.to;
+  if(d.type!=='advance'&&d.type!=='settle')delete t.worker;
   if(d.bills){
     t.returned=num(d.returned);
     if(d.later){
@@ -245,8 +296,7 @@ function saveTx(){
       if(t.bills.some(b=>!b.desc||b.amount<=0))return toast('Each bill needs a description and an amount');
     }
     // keep Drive links for photos that were uploaded while this form was open
-    const cur=editing&&db.tx.find(x=>x.id===editing);
-    t.photos=t.photos.map(p=>p.driveId?p:((cur&&(cur.photos||[]).find(q=>q.pid===p.pid&&q.driveId))||p));
+    t.photos=t.photos.map(p=>p.driveId?p:((old&&(old.photos||[]).find(q=>q.pid===p.pid&&q.driveId))||p));
   }
   t.upd=Date.now();
   if(editing){const i=db.tx.findIndex(x=>x.id===editing);t.id=editing;t.created=db.tx[i].created;db.tx[i]=t}
@@ -254,78 +304,69 @@ function saveTx(){
   const wasEdit=editing;editing=null;draft=newDraft(d.type);
   if(wasEdit)tab=d.origQuick?'home':'tx';save('Saved');
 }
-let txFilter={q:'',type:''};
+let txFilter={q:'',type:'',acct:'cur'};
 function vTx(){
-  const q=txFilter.q.toLowerCase();
-  const list=sorted().reverse().filter(t=>(!txFilter.type||(txFilter.type==='pending'?pending(t):t.type===txFilter.type))&&(!q||JSON.stringify([t.note,t.bills,wname(t.worker),t.date]).toLowerCase().includes(q)));
-  $('app').innerHTML=`<div class="card"><h2>All transactions</h2><div class="row"><div><label for="fq">Search</label><input id="fq" value="${esc(txFilter.q)}" placeholder="Worker, item, date…"></div><div><label for="ft">Type</label><select id="ft"><option value="">All types</option>${Object.entries(TYPES).map(([k,l])=>`<option value="${k}" ${k===txFilter.type?'selected':''}>${l}</option>`).join('')}<option value="pending" ${txFilter.type==='pending'?'selected':''}>Details pending</option></select></div></div>
-  ${list.length?txTable(list,true):'<p class="mute">No matching entries.</p>'}</div>`;
+  const q=txFilter.q.toLowerCase(),c=cur(),all=txFilter.acct==='all';
+  const list=sorted().reverse().filter(t=>(all||touches(t,c))&&(!txFilter.type||(txFilter.type==='pending'?pending(t):t.type===txFilter.type))&&(!q||JSON.stringify([t.note,t.bills,wname(t.worker),t.date]).toLowerCase().includes(q)));
+  $('app').innerHTML=`<div class="card"><h2>Transactions</h2><div class="row"><div><label for="fa">Account</label><select id="fa"><option value="cur" ${all?'':'selected'}>${esc(aname(c))} (current)</option><option value="all" ${all?'selected':''}>All accounts</option></select></div><div><label for="fq">Search</label><input id="fq" value="${esc(txFilter.q)}" placeholder="Worker, item, date…"></div><div><label for="ft">Type</label><select id="ft"><option value="">All types</option>${Object.entries(SHORT).map(([k,l])=>`<option value="${k}" ${k===txFilter.type?'selected':''}>${l}</option>`).join('')}<option value="pending" ${txFilter.type==='pending'?'selected':''}>Details pending</option></select></div></div>
+  ${list.length?txTable(list,true,all):'<p class="mute">No matching entries.</p>'}</div>`;
 }
-let rep={from:today().slice(0,8)+'01',to:today()};
-function prevDay(s){const d=new Date(s+'T00:00:00');d.setDate(d.getDate()-1);return d.toLocaleDateString('en-CA')}
+let rep={from:today().slice(0,8)+'01',to:today(),acct:''};
 function buildReport(){
-  const {from,to}=rep,inR=t=>t.date>=from&&t.date<=to;
-  const open=balances(prevDay(from)),close=balances(to);
-  const funds=sorted().filter(t=>inR(t)&&t.type==='fund');
-  const exp=expenses(from,to);
-  const recv=funds.reduce((a,t)=>a+num(t.amount),0),spent=exp.reduce((a,b)=>a+num(b.amount),0);
+  const {from,to}=rep,a=rep.acct==='all'?'':(rep.acct&&acc(rep.acct)?rep.acct:cur());
+  const f=figures(a,from,to),exp=expenses(from,to,a);
+  const funds=sorted().filter(t=>t.date>=from&&t.date<=to&&(t.type==='fund'||t.type==='ret'||t.type==='transfer')&&(!a||touches(t,a)));
   const byCat={};exp.forEach(b=>byCat[b.cat]=(byCat[b.cat]||0)+num(b.amount));
-  const outs=Object.entries(close.out).filter(([,v])=>v).map(([k,v])=>[wname(k),v]);
-  return{from,to,open,close,funds,exp,recv,spent,byCat,outs};
+  const outs=[];for(const x of (a?[acc(a)]:db.accounts)){const bb=balances(to,null,x.id);for(const [w,v] of Object.entries(bb.out))if(v)outs.push([wname(w),x.name,v])}
+  const rows=a?[]:db.accounts.map(x=>[x,figures(x.id,from,to)]).filter(([x,g])=>x.status!=='closed'||g.open.total||g.close.total||g.recv||g.spent||g.ret||g.tin||g.tout);
+  return{from,to,a,f,exp,funds,byCat,outs,rows};
 }
 function vRep(){
-  const r=buildReport(),np=r.exp.filter(b=>b.cat==='Details pending').length;
-  $('app').innerHTML=`<div class="card noprint"><h2>Report period</h2><div class="row"><div><label for="rf">From</label><input type="date" id="rf" value="${rep.from}"></div><div><label for="rt">To</label><input type="date" id="rt" value="${rep.to}"></div></div>
-   <div class="actions"><button class="btn sm ghost" data-preset="month">This month</button><button class="btn sm ghost" data-preset="last">Last month</button><button class="btn sm ghost" data-preset="week">Last 7 days</button></div>
+  const r=buildReport(),f=r.f,np=r.exp.filter(b=>b.cat==='Details pending').length,A=!r.a;
+  const line=(l,v,neg)=>`<tr><td>${l}</td><td class="n">${neg?'('+rs(v)+')':rs(v)}</td></tr>`;
+  const summary=A?`<div class="scroll"><table class="stack"><thead><tr><th>Account</th><th class="n">Opening</th><th class="n">Received</th><th class="n">Moved in/out</th><th class="n">Spent</th><th class="n">Returned</th><th class="n">Closing</th></tr></thead><tbody>${r.rows.map(([x,g])=>`<tr><td>${esc(x.name)}${x.status==='closed'?' <span class="tag">closed</span>':''}</td><td class="n">${rs(g.open.total)}</td><td class="n">${rs(g.recv)}</td><td class="n">${rs(g.tin-g.tout)}</td><td class="n">(${rs(g.spent)})</td><td class="n">(${rs(g.ret)})</td><td class="n">${rs(g.close.total)}</td></tr>`).join('')}</tbody><tfoot><tr><td>All accounts</td><td class="n">${rs(f.open.total)}</td><td class="n">${rs(f.recv)}</td><td class="n">${rs(0)}</td><td class="n">(${rs(f.spent)})</td><td class="n">(${rs(f.ret)})</td><td class="n">${rs(f.close.total)}</td></tr></tfoot></table></div>`
+   :`<table><tbody>${line(`Opening balance (${r.from})`,f.open.total)}${line('Add: received from boss',f.recv)}${f.tin?line('Add: moved in from other accounts',f.tin):''}${f.tout?line('Less: moved out to other accounts',f.tout,1):''}${line('Less: spent',f.spent,1)}${f.ret?line('Less: returned to boss',f.ret,1):''}</tbody><tfoot><tr><td>Closing balance (${r.to})</td><td class="n">${rs(f.close.total)}</td></tr></tfoot></table>`;
+  $('app').innerHTML=`<div class="card noprint"><h2>Report</h2><div class="row"><div><label for="ra">Account</label><select id="ra"><option value="all" ${A?'selected':''}>All accounts (combined)</option>${db.accounts.map(x=>`<option value="${x.id}" ${x.id===r.a?'selected':''}>${esc(x.name)}${x.status==='closed'?' (closed)':''}</option>`).join('')}</select></div><div><label for="rf">From</label><input type="date" id="rf" value="${rep.from}"></div><div><label for="rt">To</label><input type="date" id="rt" value="${rep.to}"></div></div>
+   <div class="actions"><button class="btn sm ghost" data-preset="month">This month</button><button class="btn sm ghost" data-preset="last">Last month</button><button class="btn sm ghost" data-preset="week">Last 7 days</button><button class="btn sm ghost" data-preset="ever">Since the start</button></div>
    ${np?`<div class="note warn">${np} entr${np>1?'ies are':'y is'} still waiting for bill details. They are shown as "Details pending".</div>`:''}
    <div class="actions"><button class="btn" id="printRep">Print / Save as PDF</button><button class="btn ghost" id="xlsRep">Download Excel</button></div></div>
-  <div class="card rep" id="report"><h2>Cash account statement</h2>
+  <div class="card rep" id="report"><h2>Cash account statement: ${A?'All accounts':esc(aname(r.a))}</h2>
    <div class="meta">${db.boss?'For '+esc(db.boss)+' · ':''}${r.from} to ${r.to}${db.owner?' · Prepared by '+esc(db.owner):''}</div>
-   <table><tbody>
-    <tr><td>Opening balance (${r.from})</td><td class="n">${rs(r.open.total)}</td></tr>
-    <tr><td>Add: received during period</td><td class="n">${rs(r.recv)}</td></tr>
-    <tr><td>Less: spent during period</td><td class="n">(${rs(r.spent)})</td></tr></tbody>
-    <tfoot><tr><td>Closing balance (${r.to})</td><td class="n">${rs(r.close.total)}</td></tr></tfoot></table>
-   <p class="mute">Closing balance is made up of: cash in hand ${rs(r.close.cash)} + with workers ${rs(r.close.withW)}</p>
-   <h3>Spending by category</h3>${Object.keys(r.byCat).length?`<table><tbody>${Object.entries(r.byCat).sort((a,b)=>b[1]-a[1]).map(([c,v])=>`<tr><td>${esc(c)}</td><td class="n">${rs(v)}</td></tr>`).join('')}</tbody><tfoot><tr><td>Total</td><td class="n">${rs(r.spent)}</td></tr></tfoot></table>`:'<p class="mute">No expenses in this period.</p>'}
-   <h3>Expense details</h3>${r.exp.length?`<div class="scroll"><table><thead><tr><th>Date</th><th>Description</th><th>Category</th><th>Paid by</th><th>Bill no.</th><th>Bill photo</th><th class="n">Amount</th></tr></thead><tbody>${r.exp.map(b=>`<tr><td style="white-space:nowrap">${b.date}</td><td>${esc(b.desc)}</td><td>${esc(b.cat)}</td><td>${esc(b.who)}</td><td>${esc(b.billNo)}</td><td>${b.photos.filter(p=>p.link).map((p,i)=>`<a class="plink" href="${esc(p.link)}" target="_blank" rel="noopener">${i+1}</a>`).join('')}</td><td class="n">${rs(b.amount)}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="6">Total</td><td class="n">${rs(r.spent)}</td></tr></tfoot></table></div>`:'<p class="mute">None.</p>'}
-   <h3>Money received</h3>${r.funds.length?`<table><tbody>${r.funds.map(t=>`<tr><td style="white-space:nowrap">${t.date}</td><td>${esc(t.note)}</td><td class="n">${rs(t.amount)}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="2">Total</td><td class="n">${rs(r.recv)}</td></tr></tfoot></table>`:'<p class="mute">None.</p>'}
-   <h3>Not yet settled by workers (${r.to})</h3>${r.outs.length?`<table><tbody>${r.outs.map(([n,v])=>`<tr><td>${esc(n)}</td><td class="n">${v<0?'Owed to worker '+rs(-v):rs(v)}</td></tr>`).join('')}</tbody></table>`:'<p class="mute">All settled.</p>'}
+   ${summary}
+   <p class="mute">Closing balance is made up of: cash in hand ${rs(f.close.cash)} + with workers ${rs(f.close.withW)}</p>
+   <h3>Spending by category</h3>${Object.keys(r.byCat).length?`<table><tbody>${Object.entries(r.byCat).sort((a,b)=>b[1]-a[1]).map(([c,v])=>`<tr><td>${esc(c)}</td><td class="n">${rs(v)}</td></tr>`).join('')}</tbody><tfoot><tr><td>Total</td><td class="n">${rs(f.spent)}</td></tr></tfoot></table>`:'<p class="mute">No expenses in this period.</p>'}
+   <h3>Expense details</h3>${r.exp.length?`<div class="scroll"><table class="stack"><thead><tr><th>Date</th>${A?'<th>Account</th>':''}<th>Description</th><th>Category</th><th>Paid by</th><th>Bill no.</th><th>Bill photo</th><th class="n">Amount</th></tr></thead><tbody>${r.exp.map(b=>`<tr><td style="white-space:nowrap">${b.date}</td>${A?`<td>${esc(b.acct)}</td>`:''}<td>${esc(b.desc)}</td><td>${esc(b.cat)}</td><td>${esc(b.who)}</td><td>${esc(b.billNo)}</td><td>${b.photos.filter(p=>p.link).map((p,i)=>`<a class="plink" href="${esc(p.link)}" target="_blank" rel="noopener">${i+1}</a>`).join('')}</td><td class="n">${rs(b.amount)}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="${A?7:6}">Total</td><td class="n">${rs(f.spent)}</td></tr></tfoot></table></div>`:'<p class="mute">None.</p>'}
+   <h3>Money received, moved and returned</h3>${r.funds.length?`<div class="scroll"><table class="stack"><tbody>${r.funds.map(t=>`<tr><td style="white-space:nowrap">${t.date}</td><td>${t.type==='transfer'?`Moved ${esc(aname(t.acct))} → ${esc(aname(t.to))}`:(t.type==='fund'?'Received':'Returned to boss')+(A?' · '+esc(aname(t.acct)):'')}</td><td>${esc(t.note)}</td><td class="n">${t.type==='ret'||(t.type==='transfer'&&!A&&t.acct===r.a)?'('+rs(t.amount)+')':rs(t.amount)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="mute">None.</p>'}
+   <h3>Not yet settled by workers (${r.to})</h3>${r.outs.length?`<table><tbody>${r.outs.map(([n,an,v])=>`<tr><td>${esc(n)}</td>${A?`<td>${esc(an)}</td>`:''}<td class="n">${v<0?'Owed to worker '+rs(-v):rs(v)}</td></tr>`).join('')}</tbody></table>`:'<p class="mute">All settled.</p>'}
   </div>`;
 }
 // ===== Excel =====
 function linkCells(ws,col,rows){rows.forEach((r,i)=>{const a=XLSX.utils.encode_cell({r:i+1,c:col});if(r.link&&ws[a])ws[a].l={Target:r.link}})}
 function expSheet(exp){
   const flat=[];exp.forEach(b=>{if(b.photos.length)b.photos.forEach((p,i)=>flat.push({b,p,i}));else flat.push({b})});
-  const aoa=[['Date','Description','Category','Paid by','Bill no.','Amount','Bill photo'],...flat.map(({b,p,i})=>[b.date,b.desc,b.cat,b.who,b.billNo,p&&i?'':b.amount,p?(p.link?'Photo '+(i+1):'Photo '+(i+1)+' (not uploaded)'):''])];
-  const ws=XLSX.utils.aoa_to_sheet(aoa);linkCells(ws,6,flat.map(f=>({link:f.p&&f.p.link})));return ws;
+  const aoa=[['Date','Account','Description','Category','Paid by','Bill no.','Amount','Bill photo'],...flat.map(({b,p,i})=>[b.date,b.acct,b.desc,b.cat,b.who,b.billNo,p&&i?'':b.amount,p?(p.link?'Photo '+(i+1):'Photo '+(i+1)+' (not uploaded)'):''])];
+  const ws=XLSX.utils.aoa_to_sheet(aoa);linkCells(ws,7,flat.map(f=>({link:f.p&&f.p.link})));return ws;
 }
+function acctRows(from,to){return[['Account','Status','Opening','Received','Moved in','Moved out','Spent','Returned to boss','Closing','Cash in hand','With workers'],...db.accounts.map(x=>{const g=figures(x.id,from,to);return[x.name,x.status==='closed'?'Closed':'Open',g.open.total,g.recv,g.tin,g.tout,g.spent,g.ret,g.close.total,g.close.cash,g.close.withW]})]}
+function txRows(list){return[['Date','Account','Type','Worker','Details','Amount','Status'],...list.map(t=>[t.date,aname(t.acct),TYPES[t.type],t.worker?wname(t.worker):'',t.type==='transfer'?'To '+aname(t.to)+(t.note?' – '+t.note:''):(hasBills(t)?t.bills.map(x=>x.desc+' ('+num(x.amount)+')').join(', '):t.note||'')+(t.type==='settle'?' | returned '+num(t.returned):''),txAmt(t),pending(t)?'Details pending':''])]}
 function downloadExcel(){
-  const r=buildReport(),name=`Cash statement ${r.from} to ${r.to}`;
+  const r=buildReport(),name=`Cash statement ${r.a?aname(r.a):'All accounts'} ${r.from} to ${r.to}`.replace(/[\\/:*?"<>|]/g,'');
   if(!window.XLSX){const html='<html><head><meta charset="utf-8"></head><body>'+$('report').innerHTML+'</body></html>';return dl(new Blob([html],{type:'application/vnd.ms-excel'}),name+'.xls')}
-  const wb=XLSX.utils.book_new();
-  const sum=[['Cash account statement'],[db.boss?'For '+db.boss:''],['Period',r.from+' to '+r.to],[],['Opening balance',r.open.total],['Received',r.recv],['Spent',-r.spent],['Closing balance',r.close.total],['  Cash in hand',r.close.cash],['  With workers',r.close.withW],[],['Spending by category'],...Object.entries(r.byCat)];
+  const wb=XLSX.utils.book_new(),f=r.f;
+  const sum=[['Cash account statement: '+(r.a?aname(r.a):'All accounts')],[db.boss?'For '+db.boss:''],['Period',r.from+' to '+r.to],[],['Opening balance',f.open.total],['Received from boss',f.recv],['Moved in',f.tin],['Moved out',-f.tout],['Spent',-f.spent],['Returned to boss',-f.ret],['Closing balance',f.close.total],['  Cash in hand',f.close.cash],['  With workers',f.close.withW],[],['Spending by category'],...Object.entries(r.byCat)];
   XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(sum),'Summary');
+  if(!r.a)XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(acctRows(r.from,r.to)),'By account');
   XLSX.utils.book_append_sheet(wb,expSheet(r.exp),'Expenses');
-  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Date','Note','Amount'],...r.funds.map(t=>[t.date,t.note,num(t.amount)])]),'Received');
-  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Worker','Amount held'],...r.outs]),'With workers');
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(txRows(r.funds)),'Received & moved');
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Worker','Account','Amount held'],...r.outs]),'With workers');
   XLSX.writeFile(wb,name+'.xlsx');
 }
 function fullWorkbook(){
-  const b=balances(),wb=XLSX.utils.book_new();let cash=0;
-  const rows=[['Date','Type','Worker','Details','Cash in','Cash out','Cash in hand after','Status']];
-  for(const t of sorted()){
-    let i=0,o=0;
-    if(t.type==='fund')i=num(t.amount);if(t.type==='advance')o=num(t.amount);
-    if(t.type==='settle'){const r=num(t.returned);r>=0?i=r:o=-r}
-    if(t.type==='direct')o=billSum(t);
-    cash=num(cash+i-o);
-    const det=hasBills(t)?t.bills.map(x=>x.desc+' ('+num(x.amount)+')').join(', '):pending(t)?'Bills total '+num(t.quickTotal):t.note||'';
-    rows.push([t.date,TYPES[t.type],t.worker?wname(t.worker):'',det+(t.type==='settle'?' | bills '+billSum(t)+', returned '+num(t.returned):''),i||'',o||'',cash,pending(t)?'Details pending':'']);
-  }
-  const sum=[['Petty cash accounts'],[db.boss?'For '+db.boss:''],['Last updated',new Date().toLocaleString('en-GB')],[],['Cash in hand',b.cash],['With workers',b.withW],['Total balance',b.total],[],['Worker','Holding'],...db.workers.filter(w=>b.out[w.id]).map(w=>[w.name,b.out[w.id]])];
+  const b=balances(),wb=XLSX.utils.book_new(),first=(sorted()[0]||{}).date||today();
+  const sum=[['Petty cash accounts'],[db.boss?'For '+db.boss:''],['Last updated',new Date().toLocaleString('en-GB')],[],['Total cash in hand',b.cash],['Total with workers',b.withW],['Total balance',b.total]];
   XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(sum),'Summary');
-  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),'Transactions');
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(acctRows(first,today())),'Accounts');
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(txRows(sorted())),'Transactions');
   XLSX.utils.book_append_sheet(wb,expSheet(expenses()),'Expenses');
   return XLSX.write(wb,{bookType:'xlsx',type:'array'});
 }
@@ -376,19 +417,19 @@ async function uploadPhotos(root){
     photosRoot=photosRoot||await folder('Bill photos',root);
     const mf=await folder(t.date.slice(0,7),photosRoot);
     const who=(t.type==='direct'?'Self':wname(t.worker)).replace(/[\\/:*?"<>|]/g,'');
-    const r=await putFile(`${t.date} ${who} ${TYPES[t.type]} ${i+1}.jpg`,mf,blob,'image/jpeg');
+    const an=aname(t.acct).replace(/[\\/:*?"<>|]/g,'');
+    const r=await putFile(`${t.date} ${an} ${who} ${i+1}.jpg`,mf,blob,'image/jpeg');
     p.driveId=r.id;p.link=r.webViewLink;persist();paintSync();
     await idb.del(p.pid);
   }
 }
+function mergeById(a,b){const m=new Map();for(const x of [...(b||[]),...(a||[])]){const o=m.get(x.id);if(!o||(x.upd||0)>=(o.upd||0))m.set(x.id,x)}return[...m.values()]}
 function merge(L,R){
-  const del=new Set([...(L.deleted||[]),...(R.deleted||[])]),m=new Map();
-  for(const t of [...R.tx,...L.tx]){const o=m.get(t.id);if(!o||(t.upd||0)>=(o.upd||0))m.set(t.id,t)}
-  const all=[...R.tx,...L.tx];
-  for(const t of m.values())for(const p of t.photos||[])if(!p.driveId){const f=all.flatMap(x=>x.photos||[]).find(x=>x.pid===p.pid&&x.driveId);if(f){p.driveId=f.driveId;p.link=f.link}}
-  const wm=new Map();for(const w of [...R.workers,...L.workers]){const o=wm.get(w.id);if(!o||(w.upd||0)>=(o.upd||0))wm.set(w.id,w)}
+  const del=new Set([...(L.deleted||[]),...(R.deleted||[])]);
+  const tx=mergeById(L.tx,R.tx),all=[...R.tx,...L.tx];
+  for(const t of tx)for(const p of t.photos||[])if(!p.driveId){const f=all.flatMap(x=>x.photos||[]).find(x=>x.pid===p.pid&&x.driveId);if(f){p.driveId=f.driveId;p.link=f.link}}
   const s=(L.setUpd||0)>=(R.setUpd||0)?L:R,c=(L.catUpd||0)>=(R.catUpd||0)?L:R;
-  return{...L,tx:[...m.values()].filter(t=>!del.has(t.id)),deleted:[...del],workers:[...wm.values()],cats:c.cats,catUpd:c.catUpd||0,boss:s.boss,owner:s.owner,setUpd:s.setUpd||0};
+  return{...L,tx:tx.filter(t=>!del.has(t.id)),deleted:[...del],workers:mergeById(L.workers,R.workers),accounts:mergeById(L.accounts,R.accounts),cats:c.cats,catUpd:c.catUpd||0,boss:s.boss,owner:s.owner,setUpd:s.setUpd||0};
 }
 async function syncDrive(interactive){
   if(!CID()){if(interactive){tab='set';render();toast('Set up Google Drive in Settings first')}return}
@@ -412,15 +453,40 @@ async function syncDrive(interactive){
   if(again){again=false;syncDrive(false)}
 }
 
+function closePanel(a){
+  const b=balances(null,null,a.id),others=openAccts().filter(x=>x.id!==a.id);
+  if(b.withW>0)return`<div class="note warn">Workers still hold ${rs(b.withW)} from this account: ${Object.entries(b.out).filter(([,v])=>v>0).map(([w,v])=>esc(wname(w))+' '+rs(v)).join(', ')}. Enter their bills first, then close it.</div>`;
+  if(b.withW<0)return`<div class="note warn">You still owe workers ${rs(-b.withW)} from this account. Settle that first, then close it.</div>`;
+  if(b.cash<0)return`<div class="note warn">This account is ${rs(-b.cash)} short. Record money received from the boss, or move money in from another account, before closing.</div>`;
+  if(b.cash===0)return`<div class="note">Nothing is left in this account.<div class="actions"><button class="btn" data-doclose="${a.id}">Close ${esc(a.name)}</button><button class="btn ghost" data-cancelclose="1">Cancel</button></div></div>`;
+  return`<div class="note"><b>${rs(b.cash)}</b> cash is left in this account. What happened to it?
+    <label class="chk"><input type="radio" name="leftover" value="ret" checked> I gave it back to the boss</label>
+    ${others.length?`<label class="chk"><input type="radio" name="leftover" value="move"> Move it to <select id="closeTo" style="width:auto">${others.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></label>`:''}
+    <div class="actions"><button class="btn" data-doclose="${a.id}">Close ${esc(a.name)}</button><button class="btn ghost" data-cancelclose="1">Cancel</button></div></div>`;
+}
+function doClose(id){
+  const a=acc(id),b=balances(null,null,id);
+  if(b.cash>0){
+    const mv=(document.querySelector('input[name=leftover]:checked')||{}).value==='move';
+    const t={id:uid(),created:Date.now(),upd:Date.now(),date:today(),acct:id,amount:b.cash,type:mv?'transfer':'ret',note:'Balance when the account was closed'};
+    if(mv)t.to=$('closeTo').value;
+    db.tx.push(t);
+  }
+  a.status='closed';a.upd=Date.now();closing=null;
+  if(cur()===id){const o=openAccts()[0];ui.acct=o?o.id:id;saveUi()}
+  save(a.name+' closed');
+}
 function vSet(){
   const b=balances();
-  $('app').innerHTML=`<div class="card"><h2>Google Drive</h2>
+  $('app').innerHTML=`<div class="card"><h2>Accounts</h2>${db.accounts.length?`<div class="scroll"><table><tbody>${db.accounts.map(a=>{const x=balances(null,null,a.id);return`<tr><td>${esc(a.name)}${a.status==='closed'?' <span class="tag">closed</span>':''}</td><td class="n">${rs(x.total)}</td><td class="n">${a.status==='closed'?`<button class="btn sm ghost" data-reopen="${a.id}">Reopen</button>`:`<button class="btn sm ghost" data-close="${a.id}">Close</button>`}</td></tr>${closing===a.id?`<tr><td colspan="3">${closePanel(a)}</td></tr>`:''}`}).join('')}</tbody></table></div>`:'<p class="mute">No accounts yet.</p>'}
+   ${newAcctForm()}</div>
+  <div class="card"><h2>Google Drive</h2>
    ${CID()?`<p>${drv.on?`Connected. Last backup: <b>${drv.last?new Date(drv.last).toLocaleString('en-GB'):'never'}</b>. Every new entry is backed up automatically, and bill photos are uploaded with it.`:'Not connected yet. Sign in with the Google account that should keep the accounts.'}</p>
-    <p class="mute">Drive folder "Petty Cash Book" will contain: the app data, an Excel copy of the full accounts (Petty Cash Accounts.xlsx) and a "Bill photos" folder sorted by month.</p>
+    <p class="mute">Drive folder "Petty Cash Book" will contain: the app data, an Excel copy of all accounts (Petty Cash Accounts.xlsx) and a "Bill photos" folder sorted by month.</p>
     <div class="actions"><button class="btn" id="syncNow">${drv.on?'Backup to Drive now':'Connect Google Drive'}</button>${drv.root?`<a class="btn ghost" href="https://drive.google.com/drive/folders/${esc(drv.root)}" target="_blank" rel="noopener">Open Drive folder</a>`:''}${drv.on?'<button class="btn ghost" id="disconnect">Disconnect</button>':''}</div>`
    :`<p>To link Google Drive, paste the Google Client ID that was set up for this app.</p><div class="row"><div><label for="cid">Google Client ID</label><input id="cid" placeholder="xxxxxxxx.apps.googleusercontent.com"></div></div><button class="btn" id="saveCid">Save</button>`}
   </div>
-  <div class="card"><h2>Workers</h2><table><tbody>${db.workers.map(w=>`<tr><td>${esc(w.name)}${w.active===false?' <span class="tag">hidden</span>':''}</td><td class="n">${rs(b.out[w.id]||0)}</td><td class="n"><button class="btn sm ghost" data-toggle="${w.id}">${w.active===false?'Show':'Hide'}</button></td></tr>`).join('')||'<tr><td class="mute">No workers yet.</td></tr>'}</tbody></table>
+  <div class="card"><h2>Workers</h2><p class="mute">Workers are shared by all accounts.</p><table><tbody>${db.workers.map(w=>`<tr><td>${esc(w.name)}${w.active===false?' <span class="tag">hidden</span>':''}</td><td class="n">${rs(b.out[w.id]||0)}</td><td class="n"><button class="btn sm ghost" data-toggle="${w.id}">${w.active===false?'Show':'Hide'}</button></td></tr>`).join('')||'<tr><td class="mute">No workers yet.</td></tr>'}</tbody></table>
    <div class="row" style="margin-top:12px"><div><label for="nw">Add worker</label><input id="nw" placeholder="Name"></div></div><button class="btn" id="addW">Add worker</button></div>
   <div class="card"><h2>Expense categories</h2><p>${db.cats.map((c,i)=>`<span class="tag">${esc(c)} <button style="border:0;background:none;color:var(--red);cursor:pointer;font-size:14px" data-rmcat="${i}" aria-label="Remove ${esc(c)}">✕</button></span>`).join(' ')}</p>
    <div class="row"><div><label for="nc">Add category</label><input id="nc"></div></div><button class="btn" id="addC">Add category</button></div>
@@ -436,23 +502,29 @@ $('syncChip').addEventListener('click',()=>CID()?syncDrive(true):(tab='set',rend
 document.addEventListener('click',async e=>{
   const el=e.target.closest('button,[data-tab],[data-view]');if(!el||el.id==='syncChip')return;const ds=el.dataset;
   if(ds.view){e.preventDefault();const u=await photoUrl(ds.view);if(u){viewer.querySelector('img').src=u;viewer.style.display='flex'}else toast('This photo is not on this device');return}
-  if(ds.tab){tab=ds.tab;confirmDel=null;if(tab==='rec'&&!editing)draft=null;return render()}
+  if(ds.tab){tab=ds.tab;confirmDel=null;closing=null;if(tab==='rec'&&!editing)draft=null;return render()}
+  if(ds.acct){ui.acct=ds.acct;saveUi();return render()}
   if(ds.mode){mode=ds.mode;draft=newDraft(mode);return render()}
   if(ds.settle){tab='rec';mode='settle';editing=null;draft=newDraft('settle',ds.settle,true);return render()}
   if(ds.give){tab='rec';mode='advance';editing=null;draft=newDraft('advance',ds.give);return render()}
   if(ds.rmbill){draft.bills.splice(+ds.rmbill,1);return render()}
   if(ds.rmph){const[p]=draft.photos.splice(+ds.rmph,1);if(!p.driveId&&!editing)idb.del(p.pid);return render()}
-  if(ds.edit){const t=db.tx.find(x=>x.id===ds.edit);editing=t.id;draft=clone(t);draft.amount=t.amount??'';draft.returned=t.returned??'';draft.photos=draft.photos||[];draft.quickTotal=t.quickTotal||'';draft.later=false;
+  if(ds.edit){const t=db.tx.find(x=>x.id===ds.edit);editing=t.id;draft=clone(t);draft.amount=t.amount??'';draft.returned=t.returned??'';draft.note=t.note||'';draft.to=t.to||'';draft.photos=draft.photos||[];draft.quickTotal=t.quickTotal||'';draft.later=false;
     if(draft.bills&&!draft.bills.length){draft.bills=[{desc:'',cat:'',billNo:'',amount:''}];draft.origQuick=t.quickTotal}
     tab='rec';return render()}
   if(ds.del){if(confirmDel===ds.del){db.tx=db.tx.filter(t=>t.id!==ds.del);db.deleted.push(ds.del);confirmDel=null;return save('Deleted')}confirmDel=ds.del;return render()}
   if(ds.toggle){const w=db.workers.find(x=>x.id===ds.toggle);w.active=w.active===false;w.upd=Date.now();return save()}
   if(ds.rmcat){db.cats.splice(+ds.rmcat,1);db.catUpd=Date.now();return save()}
-  if(ds.preset){const d=new Date();let f,t;if(ds.preset==='month'){f=new Date(d.getFullYear(),d.getMonth(),1);t=d}if(ds.preset==='last'){f=new Date(d.getFullYear(),d.getMonth()-1,1);t=new Date(d.getFullYear(),d.getMonth(),0)}if(ds.preset==='week'){t=d;f=new Date(d);f.setDate(d.getDate()-6)}rep={from:f.toLocaleDateString('en-CA'),to:t.toLocaleDateString('en-CA')};return render()}
+  if(ds.close){closing=ds.close;return render()}
+  if(ds.cancelclose){closing=null;return render()}
+  if(ds.doclose)return doClose(ds.doclose);
+  if(ds.reopen){const a=acc(ds.reopen);a.status='open';a.upd=Date.now();return save(a.name+' reopened')}
+  if(ds.preset){const d=new Date();let f,t=d;if(ds.preset==='month')f=new Date(d.getFullYear(),d.getMonth(),1);if(ds.preset==='last'){f=new Date(d.getFullYear(),d.getMonth()-1,1);t=new Date(d.getFullYear(),d.getMonth(),0)}if(ds.preset==='week'){f=new Date(d);f.setDate(d.getDate()-6)}if(ds.preset==='ever')f=new Date(((sorted()[0]||{}).date||today())+'T00:00:00');rep.from=f.toLocaleDateString('en-CA');rep.to=t.toLocaleDateString('en-CA');return render()}
   switch(el.id){
     case 'addBill':draft.bills.push({desc:'',cat:'',billNo:'',amount:''});render();document.querySelector(`[data-b="${draft.bills.length-1}"]`).focus();break;
     case 'saveTx':saveTx();break;
     case 'cancelEdit':editing=null;draft=null;tab='tx';render();break;
+    case 'addA':{const n=$('na').value.trim();if(!n)return toast('Enter an account name');if(db.accounts.some(a=>a.name.toLowerCase()===n.toLowerCase()))return toast('That account already exists');const a={id:uid(),name:n,status:'open',created:Date.now(),upd:Date.now()};db.accounts.push(a);ui.acct=a.id;saveUi();save('Account created: '+n);break}
     case 'addW':{const n=$('nw').value.trim();if(!n)return toast('Enter a name');if(db.workers.some(w=>w.name.toLowerCase()===n.toLowerCase()))return toast('Already added');db.workers.push({id:uid(),name:n,active:true,upd:Date.now()});save('Worker added');break}
     case 'addC':{const n=$('nc').value.trim();if(n&&!db.cats.includes(n)){db.cats.push(n);db.catUpd=Date.now();save('Category added')}break}
     case 'saveNames':db.boss=$('sb').value.trim();db.owner=$('so').value.trim();db.setUpd=Date.now();save('Saved');break;
@@ -474,12 +546,16 @@ document.addEventListener('input',e=>{
 document.addEventListener('change',e=>{
   const el=e.target;
   if(el.dataset.b!==undefined&&el.tagName==='SELECT'){draft.bills[+el.dataset.b][el.dataset.k]=el.value}
+  if(el.id==='acctSel'&&el.value){ui.acct=el.value;saveUi();if(!editing)draft=null;closing=null;render()}
   if(el.id==='f_worker'){draft.worker=el.value;render()}
+  if(el.id==='f_to'){draft.to=el.value}
   if(el.id==='f_later'){draft.later=el.checked;render()}
   if((el.id==='f_cam'||el.id==='f_gal')&&el.files.length)addPhotos([...el.files]);
   if(el.id==='ft'){txFilter.type=el.value;vTx()}
+  if(el.id==='fa'){txFilter.acct=el.value;vTx()}
+  if(el.id==='ra'){rep.acct=el.value;render()}
   if(el.id==='rf'||el.id==='rt'){rep[el.id==='rf'?'from':'to']=el.value;render()}
-  if(el.id==='restore'&&el.files[0]){const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!Array.isArray(d.tx))throw 0;d.deleted=d.deleted||[];db=d;save('Backup restored')}catch(x){toast('That file is not a valid backup')}};r.readAsText(el.files[0])}
+  if(el.id==='restore'&&el.files[0]){const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!Array.isArray(d.tx))throw 0;d.deleted=d.deleted||[];d.accounts=d.accounts||[];db=d;save('Backup restored')}catch(x){toast('That file is not a valid backup')}};r.readAsText(el.files[0])}
 });
 render();
 }
